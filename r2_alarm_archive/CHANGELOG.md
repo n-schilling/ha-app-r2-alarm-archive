@@ -2,6 +2,16 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-12-02
+
+### Removed
+
+- The old addresses of the views, `/overview`, `/details` and `/queue`, no longer lead to `?tab=`; they answer 404. Bookmarks of them from before 1.3.3 need the start page's address
+
+### Security
+
+- The page uses the ingress path of `X-Forwarded-Prefix` in its links only when it is a plain path, as the other apps do; any other value leaves the links relative to the page. It was escaped before, and still is
+
 ## [1.5.0] - 2026-12-02
 
 ### Changed

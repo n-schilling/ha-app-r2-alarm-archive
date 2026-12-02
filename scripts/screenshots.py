@@ -447,20 +447,18 @@ async def check(browser, base: str, out: Path | None) -> Failures:
                 failed.expect(current == "?tab=queue", where, f"after a reload the active tab is {current}")
                 await page.go_back()
                 failed.expect(page.url == entry + "/", where, f"back went to {page.url}")
-                # The old address of a view leads to its tab, with its query, under the
-                # ingress path (asked here, as the browser does not route a redirect again)
-                moved = await context.request.get(base + "/details?month=2026-10", max_redirects=0,
-                                                  headers={"x-forwarded-prefix": INGRESS})
-                location = moved.headers.get("location")
-                await security_headers(moved, where + " (303)", failed)
-                failed.expect(moved.status == 303 and location == f"{INGRESS}/?tab=details&month=2026-10", where,
-                              f"/details?month=2026-10 answered {moved.status} to {location}")
-                answer = await page.goto(base + (location or ""))
+                # The views have no addresses of their own: an old one is not found
+                gone = await context.request.get(base + "/details?month=2026-10", max_redirects=0,
+                                                 headers={"x-forwarded-prefix": INGRESS})
+                await security_headers(gone, where + " (404)", failed)
+                failed.expect(gone.status == 404, where, f"/details?month=2026-10 answered {gone.status}")
+                # A month in the address opens that month in the details tab
+                answer = await page.goto(entry + "/?tab=details&month=2026-10")
                 current = await page.get_attribute("header nav.tabs a.active", "href")
                 failed.expect(answer is not None and answer.status == 200 and current == "?tab=details",
-                              where, f"{location} answered {answer and answer.status}, active {current}")
+                              where, f"?tab=details&month=2026-10 answered {answer and answer.status}, active {current}")
                 failed.expect(await page.get_attribute("#m-2026-10", "open") is not None, where,
-                              "the old address did not keep its month")
+                              "the month in the address is not open")
             failed.expect(not errors, where, f"console errors {errors}")
             if out is not None and where in SHOTS:
                 # At phone width the window as a phone shows it: the tab bar at its bottom

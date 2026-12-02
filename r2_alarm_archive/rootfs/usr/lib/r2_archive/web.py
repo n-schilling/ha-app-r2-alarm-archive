@@ -35,6 +35,7 @@ import html
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 import zipfile
@@ -181,6 +182,15 @@ ICONS = {
 # The views of the start page, as tabs in the header (name = text key, icon and
 # `?tab=<name>`); the first one is shown when the address names none
 TABS = ("overview", "details", "queue")
+
+INGRESS_PATH = re.compile(r"/[A-Za-z0-9_\-/]*")
+
+
+def ingress_base(request: web.Request) -> str:
+    """The path prefix the page's links need: the ingress path Home Assistant's
+    ingress proxy sends in X-Forwarded-Prefix, nothing when it is not a plain path."""
+    base = request.headers.get("X-Forwarded-Prefix", "")
+    return base.rstrip("/") if INGRESS_PATH.fullmatch(base) else ""
 
 
 def icon(name: str, cls: str = "") -> str:
@@ -425,9 +435,6 @@ class Web:
         app.on_response_prepare.append(self._security_headers)
         app.router.add_get("/", self.start)
         app.router.add_get("/icon.png", self.icon)
-        # The views had paths of their own before 1.3.3; those addresses lead to `?tab=`
-        for view in TABS:
-            app.router.add_get(f"/{view}", self.moved)
         app.router.add_get("/day/{day}", self.day)
         app.router.add_get("/snapshot/{day}/{name}", self.snapshot)
         app.router.add_get("/file/{key:.+}", self.file)
@@ -537,7 +544,7 @@ class Web:
         """A page: one of the tabs (`tab`: the menu button, the h1 with the
         app's name, hidden by ha.css beside the tabs, and the tabs) or a
         subpage with a back arrow (`back`) and its own title."""
-        base = html.escape(request.headers.get("X-Forwarded-Prefix", ""), quote=True)
+        base = html.escape(ingress_base(request), quote=True)
         body = body.replace("{base}", base)
         if back is not None:
             start = (f'<a class="icon-button back" href="{base}{html.escape(back)}" title="{self.t("back")}">'
@@ -629,13 +636,6 @@ class Web:
         view = request.query.get("tab")
         handler = {"overview": self.overview, "details": self.details, "queue": self.queue}
         return await handler.get(view if view in TABS else TABS[0])(request)
-
-    async def moved(self, request: web.Request) -> web.Response:
-        """An old address of a view (/details?month=…) to the start page with
-        `?tab=` and the rest of its query, under the ingress path."""
-        rest = request.rel_url.raw_query_string
-        query = "&".join(["tab=" + request.path.strip("/")] + ([rest] if rest else []))
-        raise web.HTTPSeeOther(f"{request.headers.get('X-Forwarded-Prefix', '')}/?{query}")
 
     async def icon(self, request: web.Request) -> web.Response:
         """The app's icon for the header, from the image itself."""

@@ -90,21 +90,18 @@ async def test_tabs(client):
     assert "<span>Overview</span>" in await text(c, "/") and "<span>Queue</span>" in await text(c, "/?tab=queue")
 
 
-async def test_old_addresses_move_to_tab(client):
-    """The views' paths before 1.3.3 lead to `?tab=` under the ingress path,
-    with their query."""
+async def test_ingress_path_from_forwarded_prefix(client):
+    """Links carry the ingress path of X-Forwarded-Prefix, and only a plain path;
+    the old addresses of the views are gone."""
     c, _, _ = client
-    for old, new in (("/overview", "/?tab=overview"), ("/details", "/?tab=details"), ("/queue", "/?tab=queue"),
-                     ("/details?month=2026-09", "/?tab=details&month=2026-09"),
-                     ("/details?alarms=1&month=2026-10", "/?tab=details&alarms=1&month=2026-10")):
-        resp = await c.get(old, headers={"X-Forwarded-Prefix": "/api/hassio_ingress/abc"}, allow_redirects=False)
-        assert resp.status == 303 and resp.headers["Location"] == "/api/hassio_ingress/abc" + new, old
-    # The deprecated header of Home Assistant before 2026.12 is not read
-    resp = await c.get("/overview", headers={"X-Ingress-Path": "/api/hassio_ingress/abc"}, allow_redirects=False)
-    assert resp.status == 303 and resp.headers["Location"] == "/?tab=overview"
-    resp = await c.get("/details?month=2026-09")
-    assert resp.status == 200 and str(resp.url).endswith("/?tab=details&month=2026-09")
-    assert '<a class="tab active" aria-current="page" href="?tab=details">' in await resp.text()
+    page = await text(c, "/?tab=details", {"X-Forwarded-Prefix": "/api/hassio_ingress/abc"})
+    assert 'href="/api/hassio_ingress/abc/day/' in page
+    for header in ({"X-Forwarded-Prefix": "//evil.example"}, {"X-Forwarded-Prefix": "/../x"},
+                   {"X-Forwarded-Prefix": '/a"b'}, {"X-Ingress-Path": "/api/hassio_ingress/abc"}):
+        page = await text(c, "/?tab=details", header)
+        assert 'href="/day/' in page, header
+    for old in ("/overview", "/details", "/queue"):
+        assert (await c.get(old, allow_redirects=False)).status == 404, old
 
 
 def test_name_is_the_app_store_name():
@@ -481,7 +478,7 @@ async def test_foreign_keys_never_reach_the_page(client):
 async def test_snapshot_links_are_encoded(client):
     c, _, _ = client
     page = await text(c, f"/snapshot/{DAY}/{FOLDER.rsplit('/', 1)[1]}", {"X-Forwarded-Prefix": '/a"b'})
-    assert '/a&quot;b/file/' in page and '/a"b' not in page
+    assert 'href="/file/' in page and '/a"b' not in page and "/a&quot;b" not in page
 
 
 async def test_no_bucket_rules_on_the_page(client):
