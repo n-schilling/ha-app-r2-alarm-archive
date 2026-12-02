@@ -96,7 +96,8 @@ async def test_ingress_path_from_forwarded_prefix(client):
     c, _, _ = client
     page = await text(c, "/?tab=details", {"X-Forwarded-Prefix": "/api/hassio_ingress/abc"})
     assert 'href="/api/hassio_ingress/abc/day/' in page
-    for header in ({"X-Forwarded-Prefix": "//evil.example"}, {"X-Forwarded-Prefix": "/../x"},
+    for header in ({"X-Forwarded-Prefix": "//evil"}, {"X-Forwarded-Prefix": "//evil.example"},
+                   {"X-Forwarded-Prefix": "/../x"}, {"X-Forwarded-Prefix": "/api/hassio_ingress/a/b"},
                    {"X-Forwarded-Prefix": '/a"b'}, {"X-Ingress-Path": "/api/hassio_ingress/abc"}):
         page = await text(c, "/?tab=details", header)
         assert 'href="/day/' in page, header

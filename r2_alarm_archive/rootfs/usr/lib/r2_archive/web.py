@@ -183,12 +183,12 @@ ICONS = {
 # `?tab=<name>`); the first one is shown when the address names none
 TABS = ("overview", "details", "queue")
 
-INGRESS_PATH = re.compile(r"/[A-Za-z0-9_\-/]*")
+INGRESS_PATH = re.compile(r"/api/hassio_ingress/[A-Za-z0-9_-]+/?")
 
 
 def ingress_base(request: web.Request) -> str:
     """The path prefix the page's links need: the ingress path Home Assistant's
-    ingress proxy sends in X-Forwarded-Prefix, nothing when it is not a plain path."""
+    ingress proxy sends in X-Forwarded-Prefix, nothing when it is not one."""
     base = request.headers.get("X-Forwarded-Prefix", "")
     return base.rstrip("/") if INGRESS_PATH.fullmatch(base) else ""
 
