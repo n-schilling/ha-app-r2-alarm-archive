@@ -24,7 +24,7 @@ sequenceDiagram
 
 ## Requirements
 
-- Home Assistant 2026.11 or later with the recorder (default).
+- Home Assistant 2026.12 or later with the recorder (default).
 - An MQTT broker for the status entities, e.g. the Mosquitto broker app with the MQTT integration. Without one the app archives anyway; its entities appear once a broker is there.
 - In Cloudflare:
   1. An R2 bucket for this archive only, storage class **Standard**.

@@ -77,7 +77,7 @@ async def test_tabs(client):
     for path, active in (("/", "overview"), ("/?", "overview"), ("/?tab=nope", "overview"),
                          ("/?tab=overview", "overview"), ("/?tab=details", "details"),
                          ("/?tab=details&alarms=1", "details"), ("/?tab=queue", "queue")):
-        page = await text(c, path, {"X-Ingress-Path": "/api/hassio_ingress/abc"})
+        page = await text(c, path, {"X-Forwarded-Prefix": "/api/hassio_ingress/abc"})
         nav = page.split('<nav class="tabs">', 1)[1].split("</nav>", 1)[0]
         tabs = re.findall(r'<a class="tab( active)?"(?: aria-current="page")? href="([^"]+)"><svg[^>]*>'
                           r'<path d="[^"]+"/></svg><span>([^<]+)</span></a>', nav)
@@ -97,8 +97,11 @@ async def test_old_addresses_move_to_tab(client):
     for old, new in (("/overview", "/?tab=overview"), ("/details", "/?tab=details"), ("/queue", "/?tab=queue"),
                      ("/details?month=2026-09", "/?tab=details&month=2026-09"),
                      ("/details?alarms=1&month=2026-10", "/?tab=details&alarms=1&month=2026-10")):
-        resp = await c.get(old, headers={"X-Ingress-Path": "/api/hassio_ingress/abc"}, allow_redirects=False)
+        resp = await c.get(old, headers={"X-Forwarded-Prefix": "/api/hassio_ingress/abc"}, allow_redirects=False)
         assert resp.status == 303 and resp.headers["Location"] == "/api/hassio_ingress/abc" + new, old
+    # The deprecated header of Home Assistant before 2026.12 is not read
+    resp = await c.get("/overview", headers={"X-Ingress-Path": "/api/hassio_ingress/abc"}, allow_redirects=False)
+    assert resp.status == 303 and resp.headers["Location"] == "/?tab=overview"
     resp = await c.get("/details?month=2026-09")
     assert resp.status == 200 and str(resp.url).endswith("/?tab=details&month=2026-09")
     assert '<a class="tab active" aria-current="page" href="?tab=details">' in await resp.text()
@@ -124,7 +127,7 @@ async def test_icon(client):
 
 async def test_overview(client):
     c, archive, _ = client
-    page = await text(c, "/?tab=overview", {"X-Ingress-Path": "/api/hassio_ingress/abc"})
+    page = await text(c, "/?tab=overview", {"X-Forwarded-Prefix": "/api/hassio_ingress/abc"})
     assert "Archivierung läuft" in page and 'class="icon-button back"' not in page
     assert "1.234" in page and "900.000" in page and "7,0 MB" in page and "2,0 MB" in page and "0,12 %" in page
     archive.language = "en"
@@ -386,7 +389,7 @@ async def test_same_header_on_every_page(client, tmp_path):
     gear = ('<a class="icon-button" href="/config/app/local_r2_alarm_archive/config" target="_top" '
             'title="Einstellungen">')
     for path in PAGES:
-        page = await text(c, path, {"X-Ingress-Path": "/api/hassio_ingress/abc"})
+        page = await text(c, path, {"X-Forwarded-Prefix": "/api/hassio_ingress/abc"})
         header = page.split("<header>", 1)[1].split("</header>", 1)[0]
         start, actions = header.split('<div class="actions">', 1)
         if path in ("/", "/?tab=overview", "/?tab=details", "/?tab=queue"):
@@ -419,7 +422,7 @@ async def test_no_settings_without_slug(tmp_path, aiohttp_client):
 
 async def test_day_export_in_the_body(client):
     c, _, _ = client
-    page = await text(c, f"/day/{DAY}", {"X-Ingress-Path": "/api/hassio_ingress/abc"})
+    page = await text(c, f"/day/{DAY}", {"X-Forwarded-Prefix": "/api/hassio_ingress/abc"})
     header, body = page.split("</header>", 1)
     assert "export" not in header
     assert f'<div class="card-actions"><a class="button" href="/api/hassio_ingress/abc/export/{DAY}.zip">' in body
@@ -477,7 +480,7 @@ async def test_foreign_keys_never_reach_the_page(client):
 
 async def test_snapshot_links_are_encoded(client):
     c, _, _ = client
-    page = await text(c, f"/snapshot/{DAY}/{FOLDER.rsplit('/', 1)[1]}", {"X-Ingress-Path": '/a"b'})
+    page = await text(c, f"/snapshot/{DAY}/{FOLDER.rsplit('/', 1)[1]}", {"X-Forwarded-Prefix": '/a"b'})
     assert '/a&quot;b/file/' in page and '/a"b' not in page
 
 

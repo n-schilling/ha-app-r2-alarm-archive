@@ -537,7 +537,7 @@ class Web:
         """A page: one of the tabs (`tab`: the menu button, the h1 with the
         app's name, hidden by ha.css beside the tabs, and the tabs) or a
         subpage with a back arrow (`back`) and its own title."""
-        base = html.escape(request.headers.get("X-Ingress-Path", ""), quote=True)
+        base = html.escape(request.headers.get("X-Forwarded-Prefix", ""), quote=True)
         body = body.replace("{base}", base)
         if back is not None:
             start = (f'<a class="icon-button back" href="{base}{html.escape(back)}" title="{self.t("back")}">'
@@ -635,7 +635,7 @@ class Web:
         `?tab=` and the rest of its query, under the ingress path."""
         rest = request.rel_url.raw_query_string
         query = "&".join(["tab=" + request.path.strip("/")] + ([rest] if rest else []))
-        raise web.HTTPSeeOther(f"{request.headers.get('X-Ingress-Path', '')}/?{query}")
+        raise web.HTTPSeeOther(f"{request.headers.get('X-Forwarded-Prefix', '')}/?{query}")
 
     async def icon(self, request: web.Request) -> web.Response:
         """The app's icon for the header, from the image itself."""

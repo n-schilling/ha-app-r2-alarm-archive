@@ -36,7 +36,7 @@ checks every page in light, dark and at phone width (STANDARD.md §7 and §8):
 "As ingress would": the container sits in a network whose gateway has the
 Supervisor's address 172.30.32.2, so the page's own check of the client
 address stays on; every request goes to /api/hassio_ingress/<token>/… and
-reaches the page without that prefix and with the X-Ingress-Path header,
+reaches the page without that prefix and with the X-Forwarded-Prefix header,
 as the Supervisor's proxy hands it on. Nothing here talks to a real
 Home Assistant.
 
@@ -393,7 +393,7 @@ async def check(browser, base: str, out: Path | None) -> Failures:
 
     async def ingress(route, request):
         # The Supervisor's proxy: the prefix off, the header on
-        headers = {**request.headers, "x-ingress-path": INGRESS}
+        headers = {**request.headers, "x-forwarded-prefix": INGRESS}
         await route.continue_(url=base + request.url[len(entry):], headers=headers)
 
     paths = {name: path for name, path, _ in PAGES}
@@ -450,7 +450,7 @@ async def check(browser, base: str, out: Path | None) -> Failures:
                 # The old address of a view leads to its tab, with its query, under the
                 # ingress path (asked here, as the browser does not route a redirect again)
                 moved = await context.request.get(base + "/details?month=2026-10", max_redirects=0,
-                                                  headers={"x-ingress-path": INGRESS})
+                                                  headers={"x-forwarded-prefix": INGRESS})
                 location = moved.headers.get("location")
                 await security_headers(moved, where + " (303)", failed)
                 failed.expect(moved.status == 303 and location == f"{INGRESS}/?tab=details&month=2026-10", where,
@@ -478,7 +478,7 @@ async def frames(browser, base: str, entry: str, failed: Failures) -> None:
     insets, the menu button; wide, on a phone with a notch and a home bar, and
     on a phone without."""
     async def ingress(route, request):
-        headers = {**request.headers, "x-ingress-path": INGRESS}
+        headers = {**request.headers, "x-forwarded-prefix": INGRESS}
         await route.continue_(url=base + request.url[len(entry):], headers=headers)
 
     async def outer(route, request):
@@ -552,7 +552,7 @@ async def languages(browser, base: str, entry: str, failed: Failures) -> None:
     async def ingress(route, request):
         # With the cookie, which request.headers leaves out and Chromium drops
         # when it continues to another path: fetched here and handed back
-        headers = {**await request.all_headers(), "x-ingress-path": INGRESS}
+        headers = {**await request.all_headers(), "x-forwarded-prefix": INGRESS}
         await route.fulfill(response=await route.fetch(url=base + request.url[len(entry):], headers=headers))
 
     async def outer(route, request):
