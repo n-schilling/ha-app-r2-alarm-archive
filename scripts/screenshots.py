@@ -43,7 +43,7 @@ Home Assistant.
     docker build --build-arg BUILD_VERSION="$(yq -r .version r2_alarm_archive/config.yaml)" \\
         -t r2-alarm-archive:page r2_alarm_archive
     python3 -m venv .venv-shots
-    .venv-shots/bin/pip install playwright==1.64.1
+    .venv-shots/bin/pip install playwright==1.66.1
     .venv-shots/bin/playwright install chromium
     .venv-shots/bin/python scripts/screenshots.py                          # check only
     .venv-shots/bin/python scripts/screenshots.py --out docs/screenshots   # and draw the screenshots
