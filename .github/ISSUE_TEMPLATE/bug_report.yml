@@ -6,7 +6,7 @@ body:
     id: what
     attributes:
       label: What happened
-      description: What you did, what you expected and what happened instead.
+      description: What you did, what you expected and what happened instead. Please leave out names and places of real people.
     validations:
       required: true
   - type: input
@@ -21,7 +21,7 @@ body:
     attributes:
       label: Home Assistant version
       description: Core and OS, from Settings → About.
-      placeholder: e.g. Core 2026.10.1, OS 17.0
+      placeholder: e.g. Core 2026.12.3, OS 17.0
     validations:
       required: true
   - type: dropdown
