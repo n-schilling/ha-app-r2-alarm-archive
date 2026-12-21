@@ -57,6 +57,7 @@ version=$(sed -n 's/^version: "\(.*\)"$/\1/p' r2_alarm_archive/config.yaml)
 
 run "Changelog has the version $version" bash -c \
     '.github/scripts/changelog-section.sh r2_alarm_archive/CHANGELOG.md "$1" > /dev/null' _ "$version"
+run "Links of the README and the documents" python3 .github/scripts/check-links.py
 if command -v shellcheck > /dev/null; then
     run "Shell scripts" shellcheck --shell=bash --severity=warning \
         r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/run \

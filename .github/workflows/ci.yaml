@@ -29,6 +29,8 @@ jobs:
           path: ./r2_alarm_archive
       - name: Changelog has the version
         run: .github/scripts/changelog-section.sh r2_alarm_archive/CHANGELOG.md "$(yq -r '.version' r2_alarm_archive/config.yaml)" > /dev/null
+      - name: Links of the README and the documents
+        run: python3 .github/scripts/check-links.py
       - name: Shell scripts
         run: >-
           shellcheck --shell=bash --severity=warning
