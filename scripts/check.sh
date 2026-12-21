@@ -65,7 +65,7 @@ else
     skipped+=("Shell scripts (no shellcheck)")
 fi
 run "Ruff" "$RUFF" check r2_alarm_archive/rootfs/usr/lib/r2_archive tests scripts
-run "Tests" "$PYTEST" -q
+run "Tests" "$PYTEST" -q --cov=r2_archive --cov-report=term-missing:skip-covered --cov-fail-under=88
 
 build() {
     docker build -q --build-arg "BUILD_VERSION=${version}" -t r2-alarm-archive:check r2_alarm_archive > /dev/null
