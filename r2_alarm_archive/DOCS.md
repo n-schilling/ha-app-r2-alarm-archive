@@ -28,9 +28,15 @@ sequenceDiagram
 - An MQTT broker for the status entities, e.g. the Mosquitto broker app with the MQTT integration. Without one the app archives anyway; its entities appear once a broker is there.
 - In Cloudflare:
   1. An R2 bucket for this archive only, storage class **Standard**.
-  2. An R2 API token (**R2 → Manage API tokens**) with **Object Read & Write**, limited to this bucket. Its access key ID and secret go into the options. This key can also delete objects; see [Retention and bucket lock](#retention-and-bucket-lock).
+  2. An R2 API token (**R2 object storage → API Tokens → Manage → Create Account API token**) with **Object Read & Write**, limited to this bucket. Its access key ID and secret go into the options. This key can also delete objects; see [Retention and bucket lock](#retention-and-bucket-lock).
   3. For the free tier guard (and the log line about the bucket's rules): an account API token (**My Profile → API Tokens**, or account API tokens) with **Account Analytics Read** and **Workers R2 Storage Read**. Both permissions only read.
-- The app needs the Home Assistant API (`homeassistant_api`) to read the log and the states for snapshots and the camera pictures. The archive runs as a user of its own; only the start, which hands it the data folder and the app's folder in `/addon_configs`, runs as root. An AppArmor profile allows only the capabilities, networks, programs and paths the app uses.
+- What the app may do in Home Assistant, as its configuration asks for it:
+  - **Home Assistant API** (`homeassistant_api`): read the log, the panel's changes, the states and history for snapshots, the snapshot request events, the camera pictures, the time zone and language, and the names of the users for the page, which shows who changed the panel. The app writes nothing to Home Assistant.
+  - **MQTT service** (`mqtt: want`): ask the Supervisor for the broker's address and login, for the status entities. *Want*, not *need*: the app also starts without a broker.
+  - **Ingress** (`ingress`): its page in Home Assistant, reached only through Home Assistant, for administrators; no port is opened.
+  - **Its folder in `/addon_configs`** (`addon_config`, read and write): only for the [quarantine](#troubleshooting).
+
+  The archive runs as a user of its own; only the start, which hands it the data folder and that folder, runs as root. An AppArmor profile allows only the capabilities, networks, programs and paths the app uses.
 - Recommended: turn on **Watchdog** on the app's page (**Settings → Apps → R2 Alarm Archive**), so Home Assistant starts the app again should it ever stop.
 
 ## Options
@@ -91,7 +97,7 @@ At the limit **everything stops**, the log too. Nothing is lost: it waits in the
 
 ### Retention and bucket lock
 
-How long R2 keeps objects, and whether they can be deleted, is set in the bucket itself, with lifecycle rules (delete after a number of days) and bucket lock rules (no delete, no overwrite). Those rules belong to the Cloudflare account, not to the app: the app **neither sets nor checks them**, and they never count as a problem of the app. With `api_token`, the app writes the rules it finds into its log once at the start and again when they change, as one INFO line, for example:
+How long R2 keeps objects, and whether they can be deleted, is set in the bucket itself, with lifecycle rules (delete after a number of days) and bucket lock rules (no delete, no overwrite). Those rules belong to the Cloudflare account, not to the app: the app **neither sets nor checks them**, and they never count as a problem of the app. With `api_token`, the app looks at the rules once a day and writes what it finds into its log at the start and whenever it changed, as one INFO line, for example:
 
 ```text
 Bucket rules (set in Cloudflare, not by the app): lifecycle deletes nothing; lock holds nothing
@@ -133,7 +139,7 @@ The app adds a page **Alarm Archive** for administrators (**Open web UI** on the
 - **Details:** the archived days as a table grouped by month (the newest month open), with entries, snapshots, alarms and summaries per day and month; a filter shows only days with an alarm (a snapshot of `triggered`; snapshots on request are no alarm). A day shows its log lines, its snapshots and its summary files, a snapshot on request as *on request* with its reason; a snapshot shows the change, the reason of a request, the user, the camera pictures and the states.
 - **Queue:** what waits on the machine, and since when; and what lies in the quarantine.
 
-Every page has the same top bar, as on Home Assistant's own pages: the three tabs in the middle (on a subpage, such as a day or a snapshot, a back arrow and the page's title instead), then *As of* with the time the page's data were read (hidden on narrow screens), a button that loads the page again, and a gear that opens the app's options in Home Assistant. On a phone the tabs sit in a bar at the bottom of the page, the menu button at the left opens Home Assistant's sidebar, Home Assistant's own bar above the app goes away, and the top bar and the tabs keep clear of the notch and the home bar. The address of the page names the tab (`?tab=overview`, `?tab=details`, `?tab=queue`), so a reload or the back button stays on it; the older addresses `/overview`, `/details` and `/queue` lead there. At the bottom of every page the app shows its name and version, e.g. *R2 Alarm Archive 1.3.0*.
+Every page has the same top bar, as on Home Assistant's own pages: the three tabs in the middle (on a subpage, such as a day or a snapshot, a back arrow and the page's title instead), then *As of* with the time the page's data were read (hidden on narrow screens), a button that loads the page again, and a gear that opens the app's options in Home Assistant. On a phone the tabs sit in a bar at the bottom of the page, the menu button at the left opens Home Assistant's sidebar, Home Assistant's own bar above the app goes away, and the top bar and the tabs keep clear of the notch and the home bar. The address of the page names the tab (`?tab=overview`, `?tab=details`, `?tab=queue`), so a reload or the back button stays on it. At the bottom of every page the app shows its name and version, e.g. *R2 Alarm Archive 1.3.0*.
 
 Every file can be downloaded, e.g. a summary or a picture to hand on. A day or a whole month also comes as one ZIP (the button *Download the day as ZIP* under the day's summary, the download icon in the month's row): every object under its key, the log of each day as readable text, and a list of files R2 no longer has, e.g. after a lifecycle rule deleted them. Objects in the bucket never change, so the app keeps what it read in a cache in `/data` (up to 200 MB). Reads from R2 count against the free tier guard; at its limit the page shows only what the cache has, and a ZIP comes only when the guard allows all its reads.
 
@@ -150,7 +156,7 @@ One device *R2 Alarm Archive*:
 | Queue | Objects waiting for R2 |
 | Last upload, Last summary | When R2 last confirmed an object, when the last summary was written |
 | Free tier usage | The highest of the three figures in % of the free tier; all three as attributes |
-| Free tier limit reached | On at 90 %; unknown without a usage figure |
+| Free tier limit reached | On at 90 %; unknown without a usage figure; off while `free_tier_guard` is off |
 | API token expires soon | On when `api_token` expires within 14 days, with the date in its attribute `expires_on`; off for a token without expiry; unknown without `api_token`. Checked daily |
 
 All entities are unavailable while the app is stopped. The entity IDs are those Home Assistant usually gives, e.g. `binary_sensor.r2_alarm_archive_archiving`; check them on the device.

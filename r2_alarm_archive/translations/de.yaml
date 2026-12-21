@@ -15,7 +15,7 @@ configuration:
     name: R2-Geheimschlüssel
   api_token:
     name: Cloudflare-API-Token
-    description: Lesendes Konto-Token mit Account Analytics Read und Workers R2 Storage Read. Nötig für den Free-Tier-Wächter und die Prüfung der Bucket-Regeln.
+    description: Lesendes Konto-Token mit Account Analytics Read und Workers R2 Storage Read. Nötig für den Free-Tier-Wächter; zeigt außerdem, wann das Token abläuft, und schreibt die Regeln des Buckets ins Log.
   free_tier_guard:
     name: Free-Tier-Wächter
     description: Hält das ganze Cloudflare-Konto 10 % unter jeder Grenze des R2-Free-Tiers; was sie überschreiten würde, wartet in der Warteschlange.

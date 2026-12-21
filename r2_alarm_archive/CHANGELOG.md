@@ -8,6 +8,7 @@ All notable changes to this app are documented here. The format follows [Keep a 
 
 - Base image `home-assistant/base-python:3.15-alpine3.24-2026.11.1` (bashio 0.20.0; Python, Alpine and s6-overlay unchanged)
 - Python packages: `idna` 3.22, `multidict` 7.3.0
+- The description of the option `api_token` names what the token is for: the free tier guard, its own expiry and the log line about the bucket's rules (which the app does not check)
 
 ### Fixed
 

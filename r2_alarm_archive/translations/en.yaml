@@ -15,7 +15,7 @@ configuration:
     name: R2 secret access key
   api_token:
     name: Cloudflare API token
-    description: Read-only account token with Account Analytics Read and Workers R2 Storage Read. Needed for the free tier guard and to check the bucket rules.
+    description: Read-only account token with Account Analytics Read and Workers R2 Storage Read. Needed for the free tier guard; also shows when the token expires and writes the bucket's rules into the log.
   free_tier_guard:
     name: Free tier guard
     description: Keep the whole Cloudflare account 10 % below every limit of R2's free tier; what would exceed it waits in the queue.
