@@ -16,15 +16,6 @@ updates:
     groups:
       python:
         patterns: ["*"]
-    ignore:
-      # Pinned by Home Assistant itself (package_constraints.txt): moved by
-      # hand to its versions with each stable Home Assistant release.
-      # paho-mqtt is left out on purpose: the app runs 2.2.0, ahead of
-      # Home Assistant's 2.1.0, and takes its updates from Dependabot
-      - dependency-name: aiohttp
-      - dependency-name: attrs
-      - dependency-name: propcache
-      - dependency-name: yarl
   - package-ecosystem: docker
     directory: /r2_alarm_archive
     target-branch: dev
