@@ -67,7 +67,9 @@ class HA:
     async def close(self) -> None:
         if self._reader:
             self._reader.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            # A reader that failed (e.g. a broken frame) ended the connection; wait_closed
+            # reported that already, and closing must not raise it a second time
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._reader
         if self._ws:
             await self._ws.close()

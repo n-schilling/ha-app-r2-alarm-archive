@@ -55,7 +55,7 @@ jobs:
         run: ruff check r2_alarm_archive/rootfs/usr/lib/r2_archive tests scripts
       - name: Test
         # The coverage reached, rounded down; raised with it, never lowered
-        run: pytest -v --cov=r2_archive --cov-report=term-missing --cov-fail-under=88
+        run: pytest -v --cov=r2_archive --cov-report=term-missing --cov-fail-under=97
 
   image:
     name: Build and start (${{ matrix.arch }})

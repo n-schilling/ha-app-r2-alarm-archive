@@ -9,6 +9,10 @@ All notable changes to this app are documented here. The format follows [Keep a 
 - Base image `home-assistant/base-python:3.15-alpine3.24-2026.11.1` (bashio 0.20.0; Python, Alpine and s6-overlay unchanged)
 - Python packages: `idna` 3.22, `multidict` 7.3.0
 
+### Fixed
+
+- A message from Home Assistant that is no valid JSON no longer stops the app: the connection counts as lost and the app connects again, as after a restart of Home Assistant. Before, closing that connection raised the error a second time and ended the app
+
 ## [1.5.2] - 2026-12-02
 
 ### Security
