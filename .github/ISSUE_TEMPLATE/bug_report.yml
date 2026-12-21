@@ -13,7 +13,8 @@ body:
     id: app_version
     attributes:
       label: App version
-      placeholder: e.g. 1.2.0
+      description: From the app's Info tab.
+      placeholder: x.y.z
     validations:
       required: true
   - type: input
