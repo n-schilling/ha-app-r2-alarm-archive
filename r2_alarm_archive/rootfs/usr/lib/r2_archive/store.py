@@ -162,6 +162,7 @@ class StateData(TypedDict):
     log_cursor: float | None  # "when" of the newest queued log entry
     panel_cursor: str | None  # time of the newest panel change handled
     installed: str | None  # local date of the first start
+    time_zone: str | None  # Home Assistant's, as it last said
     uploaded: dict[str, list[str]]  # day -> keys confirmed by R2
     summaries: dict[str, Summary]  # by day
     last_upload: str | None
@@ -184,6 +185,7 @@ class State:
         self.data.setdefault("log_cursor", None)
         self.data.setdefault("panel_cursor", None)
         self.data.setdefault("installed", None)
+        self.data.setdefault("time_zone", None)
         self.data.setdefault("uploaded", {})
         self.data.setdefault("summaries", {})
         self.data.setdefault("last_upload", None)

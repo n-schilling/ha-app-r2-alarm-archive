@@ -2,6 +2,12 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.4] - 2026-12-22
+
+### Fixed
+
+- The page and the text log in a ZIP export show the right times also while Home Assistant is not connected yet after a start of the app: in the time zone Home Assistant last had. Before, the ZIP's text log took the time zone of the app's container and the page showed UTC without saying so. Until the app has reached Home Assistant for the first time, the times are in UTC, and the page and the text log say so
+
 ## [1.5.3] - 2026-12-21
 
 ### Changed

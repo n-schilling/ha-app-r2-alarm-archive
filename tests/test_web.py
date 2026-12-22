@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import gzip
 import json
 import re
+import time
 from urllib.parse import quote
 
 import pytest
@@ -385,6 +386,45 @@ async def test_export(client):
     assert "alarm-archiv-2026-10/" + f"{FOLDER}/meta.json" in month
     for bad in ("/export/2026-13.zip", "/export/1999-01.zip", "/export/kaputt.zip"):
         assert (await c.get(bad)).status == 404
+
+
+@pytest.mark.parametrize(
+    "stored, clock, marked",
+    [
+        ({"time_zone": "Europe/Berlin"}, "11:17:33", False),
+        ({}, "10:17:33", True),  # the first start, or a state file from before 1.5.4
+        ({"time_zone": "Mars/Olympus_Mons"}, "10:17:33", True),
+    ],
+)
+async def test_times_before_home_assistant_is_connected(
+    tmp_path, aiohttp_client, monkeypatch, stored, clock, marked
+):
+    """The page and the ZIP's text log: the zone last known, else UTC and marked
+    so, never the zone of the container (here Auckland)."""
+    import io
+    import zipfile
+
+    monkeypatch.setenv("TZ", "Pacific/Auckland")
+    time.tzset()
+    try:
+        (tmp_path / "state.json").write_text(json.dumps(stored))
+        archive, _ = seeded(tmp_path)
+        archive.tz, archive.ha_connected = None, False
+        c = await aiohttp_client(Web(archive, Cache(tmp_path / "cache"), allowed_peers=set()).app())
+        for path in (
+            f"/day/{DAY}",
+            f"/{FOLDER.replace('snapshots/2026/10/31', f'snapshot/{DAY}')}",
+        ):
+            page = await text(c, path)
+            assert clock in page and ("alle Uhrzeiten in UTC" in page) is marked
+        resp = await c.get(f"/export/{DAY}.zip")
+        zipped = zipfile.ZipFile(io.BytesIO(await resp.read()))
+        log = zipped.read(f"alarm-archiv-{DAY}/protokoll-{DAY}.txt").decode()
+        assert f"31.10.2026 {clock} - ALARM" in log
+        assert ("Alle Uhrzeiten in UTC" in log) is marked
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 async def test_quarantine_on_queue_page(client):

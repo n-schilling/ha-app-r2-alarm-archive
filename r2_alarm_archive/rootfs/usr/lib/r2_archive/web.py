@@ -133,6 +133,7 @@ TEXT = {
         "kind": "Kind",
         "size": "Size",
         "age": "Waiting since",
+        "times_utc": "Home Assistant's time zone is not known yet: all times are in UTC.",
         "cached_only": "The free tier limit is reached: only what was read before is shown.",
         "not_cached": "(not in the cache)",
         "user": "User",
@@ -215,6 +216,7 @@ TEXT = {
         "kind": "Art",
         "size": "Größe",
         "age": "Wartet seit",
+        "times_utc": "Die Zeitzone von Home Assistant ist noch nicht bekannt: alle Uhrzeiten in UTC.",
         "cached_only": "Die Free-Tier-Grenze ist erreicht: Es wird nur angezeigt, was schon gelesen wurde.",
         "not_cached": "(nicht im Zwischenspeicher)",
         "user": "Benutzer",
@@ -679,13 +681,13 @@ class Web:
 
     @property
     def tz(self) -> ZoneInfo | None:
-        return self.archive.tz
+        return self.archive.shown_tz
 
     def local(self, value: object) -> datetime | None:
         if not value:
             return None
         moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
-        return moment.astimezone(self.tz) if self.tz else moment
+        return moment.astimezone(self.tz or UTC)
 
     def when(self, value: object) -> str:
         local = self.local(value)
@@ -751,6 +753,8 @@ class Web:
         subpage with a back arrow (`back`) and its own title."""
         base = html.escape(ingress_base(request), quote=True)
         body = body.replace("{base}", base)
+        if self.tz is None:
+            body = self.alert(self.t("times_utc")) + body
         if back is not None:
             start = (
                 f'<a class="icon-button back" href="{base}{html.escape(back)}" title="{self.t("back")}">'

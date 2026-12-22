@@ -272,15 +272,19 @@ def summary_text(
     created: datetime,
 ) -> bytes:
     """`entries`: (key, body) of the log objects in R2, `snapshots`: their folders;
-    `tz`: None for the container's own zone, until Home Assistant told its zone."""
+    `tz`: None while Home Assistant's zone is not known, the times are then in UTC
+    and the text says so."""
     shown = date.fromisoformat(day).strftime("%d.%m.%Y")
     title = f"Alarm-Protokoll {shown}" + (f" – Nachtrag {part}" if part else "")
     lines = [title, "=" * len(title), ""]
+    if tz is None:
+        lines += ["Alle Uhrzeiten in UTC (Zeitzone von Home Assistant noch nicht bekannt)", ""]
+    zone = tz or UTC
     rows = []
     for key, body in entries:
         try:
             entry = json.loads(body)
-            moment = datetime.fromisoformat(entry["time"]).astimezone(tz)
+            moment = datetime.fromisoformat(entry["time"]).astimezone(zone)
             rows.append((moment, f"{moment.strftime('%d.%m.%Y %H:%M:%S')} - {entry['message']}"))
         except ValueError, KeyError, TypeError:
             rows.append((datetime.max.replace(tzinfo=UTC), f"(nicht lesbar: {key})"))
@@ -289,7 +293,7 @@ def summary_text(
         lines += ["", "Snapshots:"] + [f"  {folder}" for folder in sorted(snapshots)]
     lines += [
         "",
-        f"{len(entries)} Einträge, erstellt {created.astimezone(tz).isoformat()}",
+        f"{len(entries)} Einträge, erstellt {created.astimezone(zone).isoformat()}",
         "",
         "SHA-256:",
     ]

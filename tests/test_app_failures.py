@@ -86,6 +86,24 @@ async def test_unknown_time_zone_means_utc(tmp_path, caplog):
     ]
 
 
+async def test_the_time_zone_is_kept(tmp_path):
+    """What Home Assistant said is in the state file and known at the next start;
+    a zone it cannot mean does not replace it, a new one does."""
+    for told, kept in (
+        ("Europe/Berlin", "Europe/Berlin"),
+        ("Mars/Olympus_Mons", "Europe/Berlin"),
+        ("America/New_York", "America/New_York"),
+    ):
+        archive, ha, *_ = build(tmp_path, alarm_panel="")
+        archive.tz = None
+        connected_ha(ha, time_zone=told)
+        async with running(archive.ha_loop()):
+            await settle(lambda archive=archive: archive.ha_connected)
+        following, *_ = build(tmp_path, alarm_panel="")
+        following.tz = None
+        assert following.shown_tz.key == kept
+
+
 async def test_ha_loop_follows_the_panel(tmp_path):
     """With alarm_panel the connection also follows the panel: a change to a
     snapshot state is queued as a snapshot."""

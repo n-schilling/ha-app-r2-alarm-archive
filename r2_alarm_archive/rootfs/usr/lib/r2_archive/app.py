@@ -93,6 +93,16 @@ def first_error[E: Exception](group: ExceptionGroup[E]) -> E:
     return first_error(error) if isinstance(error, ExceptionGroup) else error
 
 
+def zone_of(name: str | None) -> ZoneInfo | None:
+    """The time zone of that name, None when there is none (a damaged state file)."""
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError, ValueError, TypeError, OSError:
+        return None
+
+
 def iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat()
 
@@ -116,7 +126,8 @@ class Archive:
         self.state = state
         self.now = clock
         self.guard = Guard(enabled=cfg.free_tier_guard)
-        self.tz: ZoneInfo | None = None
+        self.tz: ZoneInfo | None = None  # Home Assistant's, once connected
+        self._last_tz = zone_of(state.data["time_zone"])  # as it last said, before this start
         self.language = ""  # Home Assistant's configured language, once known
         self.r2_connected: bool | None = None
         self.ha_connected = False
@@ -137,6 +148,12 @@ class Archive:
         it runs only once the zone is known."""
         assert self.tz is not None, "the time zone is not known yet"
         return self.tz
+
+    @property
+    def shown_tz(self) -> ZoneInfo | None:
+        """The time zone for the page and its export, which also work before Home
+        Assistant is connected: the last known one, None when it never was."""
+        return self.tz or self._last_tz
 
     # --- Status ---------------------------------------------------------------
     def health(self) -> list[Problem]:
@@ -352,6 +369,10 @@ class Archive:
                 except ZoneInfoNotFoundError:
                     LOGGER.warning("Unknown time zone %s; using UTC", config.get("time_zone"))
                     self.tz = ZoneInfo("UTC")
+                else:
+                    if self.state.data["time_zone"] != self.tz.key:
+                        self.state.data["time_zone"] = self.tz.key
+                        self.state.save()
                 if not self.state.data["installed"]:
                     self.state.data["installed"] = self.now().astimezone(self.tz).date().isoformat()
                     self.state.save()
@@ -894,7 +915,7 @@ class Archive:
         self.guard.count(class_b=len(new_logs))
         part = done["files"]
         while True:
-            body = a.summary_text(day, entries, new_folders, self.tz, part, self.now())
+            body = a.summary_text(day, entries, new_folders, self.zone, part, self.now())
             if not self.guard.allows(loop.time(), month, class_a=1, storage=len(body)):
                 return False
             created = await self.r2.put_once(

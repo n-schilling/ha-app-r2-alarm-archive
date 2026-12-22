@@ -8,7 +8,7 @@ import pytest
 
 from conftest import BERLIN, make_config, options, unzip
 from r2_archive import archive as a, config as cfg_module, discovery as d, guard as guard_module
-from r2_archive.app import first_error
+from r2_archive.app import first_error, zone_of
 from r2_archive.cloudflare import CloudflareError, Usage, parse_usage
 from r2_archive.guard import LIMITS, Guard
 from r2_archive.ha import HAError
@@ -268,6 +268,22 @@ def test_summary_text():
         "2026-10-30", [], [], BERLIN, 1, datetime(2026, 11, 1, tzinfo=UTC)
     ).decode()
     assert "Nachtrag 1" in empty and "(keine Einträge)" in empty
+
+
+def test_summary_text_without_a_known_zone():
+    """In UTC and marked so, whatever zone the container has."""
+    body = json.dumps({"time": "2026-10-31T10:17:33+00:00", "message": "ALARM"}).encode()
+    created = datetime(2026, 11, 1, 0, 5, tzinfo=UTC)
+    text = a.summary_text("2026-10-31", [("k.json", body)], [], None, 0, created).decode()
+    assert text.splitlines()[3].startswith("Alle Uhrzeiten in UTC")
+    assert "31.10.2026 10:17:33 - ALARM" in text and "2026-11-01T00:05:00+00:00" in text
+    known = a.summary_text("2026-10-31", [("k.json", body)], [], BERLIN, 0, created).decode()
+    assert "UTC" not in known
+
+
+@pytest.mark.parametrize("name", [None, "", "Mars/Olympus_Mons", "../../etc/passwd", "Europe", 5])
+def test_a_damaged_zone_is_none(name):
+    assert zone_of(name) is None
 
 
 # --- Bucket rules ---------------------------------------------------------------
