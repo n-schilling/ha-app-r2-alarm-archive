@@ -75,7 +75,7 @@ How the log, snapshots, summaries and the free tier guard work is in [the docume
 The app is a Python package in [`r2_alarm_archive/rootfs/usr/lib/r2_archive`](r2_alarm_archive/rootfs/usr/lib/r2_archive); the page's look comes from the stylesheet shared by these apps, [`ha.css`](r2_alarm_archive/rootfs/usr/local/share/ha-app/ha.css), its language from the script shared by them, [`ha-lang.js`](r2_alarm_archive/rootfs/usr/local/share/ha-app/ha-lang.js), and its place in Home Assistant's frame (narrow, a phone's notch, the menu button) from [`ha-frame.js`](r2_alarm_archive/rootfs/usr/local/share/ha-app/ha-frame.js); all three stay identical in every app.
 
 ```bash
-python3 -m venv .venv
+python3.15 -m venv .venv
 .venv/bin/pip install --require-hashes -r r2_alarm_archive/requirements.txt
 .venv/bin/pip install -r requirements_test.txt
 scripts/check.sh
@@ -83,7 +83,7 @@ scripts/check.sh
 
 `scripts/check.sh` runs what CI runs (changelog, links of the documents, shellcheck, ruff, tests with their coverage threshold, and when Docker runs the image built and started and the Page check; `--no-image` skips those). The Page check and the screenshots are one script, `scripts/screenshots.py` (see its header for the setup): it starts the built image in a throwaway container with made-up data (`scripts/demo.py`), opens the page with headless Chromium as Home Assistant's ingress would, and checks every page in light, dark and at phone width: the top bar as Home Assistant's own pages draw it (the menu button, shown on a phone; the name, hidden beside the tabs; the tabs centred in the header with the right one active and at the bottom on a phone, *As of* stamp, refresh, settings link with `target="_top"` and the slug), Home Assistant's part of the frame (a stand-in plays it: no kiosk mode on a wide screen; on a phone with a notch and a home bar kiosk mode, no bar of Home Assistant above the app, the top bar from the top and 56 px plus the notch, the bottom bar clear of the home bar, the menu button opening the sidebar), that a tab keeps its address over a reload and back, the version line, and no console errors or CSP violations. With `--out docs/screenshots` it also draws the screenshots. The page check is not part of CI: run `scripts/check.sh` before a release that changes the page.
 
-The image's packages are listed in [`requirements.in`](r2_alarm_archive/requirements.in); [`requirements.txt`](r2_alarm_archive/requirements.txt) pins them and everything they pull in with their hashes, and the image installs it with `--require-hashes`. After changing `requirements.in`, run `uv pip compile requirements.in --generate-hashes --universal --python-version 3.14 -o requirements.txt` in `r2_alarm_archive`.
+The image's packages are listed in [`requirements.in`](r2_alarm_archive/requirements.in); [`requirements.txt`](r2_alarm_archive/requirements.txt) pins them and everything they pull in with their hashes, and the image installs it with `--require-hashes`. After changing `requirements.in`, run `uv pip compile requirements.in --generate-hashes --universal --python-version 3.15 -o requirements.txt` in `r2_alarm_archive`.
 
 Releases: work on `dev`, raise `version` in `r2_alarm_archive/config.yaml` and add its section to the changelog. CI runs on `dev` (amd64 and aarch64 each on a runner of its own kind); once it is green, push that commit to `main`. CI does not run again there: the release workflow checks that CI passed for the commit, then tags the version and publishes the release with that section.
 
