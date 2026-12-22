@@ -442,12 +442,32 @@ async def test_restart_of_home_assistant(tmp_path, monkeypatch, caplog):
 
 
 async def test_picture_series(tmp_path, monkeypatch):
+    """The pictures of a series keep their pace from the first one, however
+    long taking a picture lasts. On a clock of the test's own: the loop's
+    real time moves on slow machines and made the pace drift by milliseconds."""
     archive, ha, r2, _, clock = build(tmp_path, camera_pictures=3, camera_interval=1)
+    real_loop = asyncio.get_running_loop()
+    now = [1000.0]
     sleeps = []
 
-    async def no_sleep(seconds):
-        sleeps.append(seconds)
-    monkeypatch.setattr(app_module.asyncio, "sleep", no_sleep)
+    class Loop:
+        def time(self):
+            return now[0]
+
+        def __getattr__(self, name):
+            return getattr(real_loop, name)
+
+    async def sleep(seconds):
+        sleeps.append(round(seconds, 6))
+        now[0] += seconds
+    original = ha.camera
+
+    async def camera(entity_id):
+        now[0] += 0.3                   # each picture takes 0.3 s
+        return await original(entity_id)
+    ha.camera = camera
+    monkeypatch.setattr(app_module.asyncio, "sleep", sleep)
+    monkeypatch.setattr(app_module.asyncio, "get_running_loop", Loop)
     ha.state_list = [{"entity_id": PANEL, "state": "triggered", "attributes": {}, "last_changed": "t"}]
     when = datetime(2026, 10, 31, 10, 17, 33, tzinfo=UTC)
     await archive.snapshot(when, "armed_night", "triggered", {}, None, reconstructed=False)
@@ -459,8 +479,9 @@ async def test_picture_series(tmp_path, monkeypatch):
     meta = json.loads(archive.queue.body(next(i for i in archive.queue.items() if i.key.endswith("meta.json"))))
     assert meta["cameras"] == {"camera.front": "kamera_front.jpg"}
     assert meta["series"] == {"camera.front": ["kamera_front.jpg", "kamera_front_2.jpg", "kamera_front_3.jpg"]}
-    # The pictures keep their pace: the second 1 s after the first, the third 2 s after it
-    assert sleeps == [pytest.approx(1, abs=0.01), pytest.approx(2, abs=0.01)]
+    # 1 s after the first and 2 s after it: the first wait is a full second,
+    # the second one shorter by the 0.3 s the second picture took
+    assert sleeps == [1.0, 0.7]
 
 
 async def test_index_is_read_from_r2_when_empty(tmp_path):
