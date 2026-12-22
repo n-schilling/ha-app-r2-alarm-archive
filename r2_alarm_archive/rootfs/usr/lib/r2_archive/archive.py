@@ -12,7 +12,11 @@ import gzip
 import hashlib
 import json
 import re
+from typing import NotRequired, TypedDict
 from zoneinfo import ZoneInfo
+
+from .cloudflare import LifecycleRule, LockRule
+from .ha import LogRow
 
 # Prefix per kind of data
 PREFIX = {"log": "protokoll/", "snapshots": "snapshots/", "summaries": "zusammenfassung/"}
@@ -45,6 +49,52 @@ SNAPSHOT_FOLDER = re.compile(
 SNAPSHOT_FILE = re.compile(r"^(?:meta\.json|zustand\.json\.gz|kamera_[a-z0-9_]+\.jpg)$")
 
 
+class LogEntry(TypedDict):
+    """A log entry; its object in the bucket has all but `when`."""
+
+    time: str  # ISO time, UTC
+    when: float  # epoch seconds
+    message: str
+    name: NotRequired[str]
+    user_id: NotRequired[str]
+
+
+class ArchivedState(TypedDict):
+    """An entity in a snapshot's zustand.json.gz."""
+
+    entity_id: str
+    state: str | None
+    attributes: dict[str, object]
+    last_changed: str | None
+
+
+class SnapshotStates(TypedDict):
+    """A snapshot's zustand.json.gz."""
+
+    time: str
+    reconstructed: bool
+    states: list[ArchivedState]
+
+
+# "from" is no name for a class body
+SnapshotMeta = TypedDict(
+    "SnapshotMeta",
+    {
+        "time": str,
+        "panel": str | None,
+        "from": str | None,
+        "to": str,
+        "reason": str | None,
+        "attributes": dict[str, object],
+        "user_id": str | None,
+        "reconstructed": bool,
+        "cameras": dict[str, str],
+        "missing_cameras": list[str],
+        "series": NotRequired[dict[str, list[str]]],
+    },
+)
+
+
 def utc(ts: float) -> datetime:
     return datetime.fromtimestamp(ts, UTC)
 
@@ -63,7 +113,7 @@ def day_folder(day: str) -> str:
 
 
 # --- Log ----------------------------------------------------------------------
-def log_entry(raw: dict, log_entity: str) -> dict | None:
+def log_entry(raw: LogRow, log_entity: str) -> LogEntry | None:
     """A log line from the logbook stream, or None for anything else
     (state changes of the anchor entity, other entities)."""
     if raw.get("entity_id") != log_entity or "state" in raw or not raw.get("message"):
@@ -72,7 +122,7 @@ def log_entry(raw: dict, log_entity: str) -> dict | None:
         when = float(raw["when"])
     except KeyError, TypeError, ValueError:
         return None
-    entry = {"time": utc(when).isoformat(), "when": when, "message": str(raw["message"])}
+    entry: LogEntry = {"time": utc(when).isoformat(), "when": when, "message": str(raw["message"])}
     if raw.get("name"):
         entry["name"] = str(raw["name"])
     if raw.get("context_user_id"):
@@ -80,7 +130,7 @@ def log_entry(raw: dict, log_entity: str) -> dict | None:
     return entry
 
 
-def log_object(entry: dict, tz: ZoneInfo) -> tuple[str, str, bytes]:
+def log_object(entry: LogEntry, tz: ZoneInfo) -> tuple[str, str, bytes]:
     """(key, day, body) of a log entry. The key comes from time and text, so
     the same entry always gets the same key."""
     moment = utc(entry["when"])
@@ -113,7 +163,7 @@ def camera_file(entity_id: str, number: int = 1) -> str:
     return f"kamera_{entity_id.split('.', 1)[1]}{suffix}.jpg"
 
 
-def without_secrets(attributes: dict) -> dict:
+def without_secrets(attributes: dict[str, object]) -> dict[str, object]:
     """Attributes without access tokens."""
     return {k: v for k, v in attributes.items() if k not in SECRET_ATTRIBUTES}
 
@@ -121,7 +171,7 @@ def without_secrets(attributes: dict) -> dict:
 def valid_folder(folder: str) -> bool:
     """A snapshot folder (without the trailing /) as the app names it."""
     match = SNAPSHOT_FOLDER.match(folder)
-    return bool(match) and _real_day(match)
+    return match is not None and _real_day(match)
 
 
 def valid_key(key: str) -> bool:
@@ -134,7 +184,7 @@ def valid_key(key: str) -> bool:
     return summary_part(key) is not None
 
 
-def _real_day(match: re.Match) -> bool:
+def _real_day(match: re.Match[str]) -> bool:
     try:
         date(int(match["y"]), int(match["m"]), int(match["d"]))
     except ValueError:
@@ -165,8 +215,8 @@ def summary_part(key: str) -> tuple[str, int] | None:
     return day, part
 
 
-def states_body(moment: datetime, states: list[dict], reconstructed: bool) -> bytes:
-    data = {
+def states_body(moment: datetime, states: list[ArchivedState], reconstructed: bool) -> bytes:
+    data: SnapshotStates = {
         "time": moment.astimezone(UTC).isoformat(),
         "reconstructed": reconstructed,
         "states": states,
@@ -176,10 +226,10 @@ def states_body(moment: datetime, states: list[dict], reconstructed: bool) -> by
 
 def meta_body(
     moment: datetime,
-    panel: str,
+    panel: str | None,
     old: str | None,
     new: str,
-    attributes: dict,
+    attributes: dict[str, object],
     user_id: str | None,
     cameras: dict[str, str | None],
     reconstructed: bool,
@@ -189,7 +239,7 @@ def meta_body(
     """`cameras`: entity -> file name, or None when its picture is missing;
     `series`: entity -> all file names of its picture series, the first included;
     `reason`: what an automation gave when it asked for the snapshot."""
-    data = {
+    data: SnapshotMeta = {
         "time": moment.astimezone(UTC).isoformat(),
         "panel": panel,
         "from": old,
@@ -217,11 +267,12 @@ def summary_text(
     day: str,
     entries: list[tuple[str, bytes]],
     snapshots: list[str],
-    tz: ZoneInfo,
+    tz: ZoneInfo | None,
     part: int,
     created: datetime,
 ) -> bytes:
-    """`entries`: (key, body) of the log objects in R2, `snapshots`: their folders."""
+    """`entries`: (key, body) of the log objects in R2, `snapshots`: their folders;
+    `tz`: None for the container's own zone, until Home Assistant told its zone."""
     shown = date.fromisoformat(day).strftime("%d.%m.%Y")
     title = f"Alarm-Protokoll {shown}" + (f" – Nachtrag {part}" if part else "")
     lines = [title, "=" * len(title), ""]
@@ -247,32 +298,29 @@ def summary_text(
 
 
 # --- Bucket rules ---------------------------------------------------------------
-def describe_rules(lifecycle: list[dict], locks: list[dict]) -> str:
+def describe_rules(lifecycle: list[LifecycleRule], locks: list[LockRule]) -> str:
     """The bucket's lifecycle and lock rules in one line for the log. The app does not
     manage them (they belong to the Cloudflare account), so they are only described."""
-
-    def prefix(rule: dict, where: dict) -> str:
-        return where.get("prefix") or "whole bucket"
 
     deletes = []
     for rule in lifecycle:
         age = ((rule.get("deleteObjectsTransition") or {}).get("condition") or {}).get("maxAge")
         if rule.get("enabled") and age:
             deletes.append(
-                f"{prefix(rule, rule.get('conditions') or {})} after {age // DAY_SECONDS} days"
+                f"{(rule.get('conditions') or {}).get('prefix') or 'whole bucket'} after {age // DAY_SECONDS} days"
             )
     held = []
-    for rule in locks:
-        if not rule.get("enabled"):
+    for lock in locks:
+        if not lock.get("enabled"):
             continue
-        condition = rule.get("condition") or {}
+        condition = lock.get("condition") or {}
         if condition.get("type") == "Indefinite":
             how = "indefinitely"
         elif condition.get("type") == "Age":
             how = f"{(condition.get('maxAgeSeconds') or 0) // DAY_SECONDS} days"
         else:
             how = str(condition.get("date") or condition.get("type"))
-        held.append(f"{prefix(rule, rule)} {how}")
+        held.append(f"{lock.get('prefix') or 'whole bucket'} {how}")
     return (
         f"lifecycle deletes {', '.join(deletes) if deletes else 'nothing'}; "
         f"lock holds {', '.join(held) if held else 'nothing'}"

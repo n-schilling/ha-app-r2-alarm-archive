@@ -21,10 +21,10 @@ import time as clock_time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import archive as a
-from .cloudflare import Cloudflare, CloudflareError
+from .cloudflare import Cloudflare, CloudflareError, Usage
 from .config import Config
 from .guard import LIMITS, Guard, utc_month
-from .ha import HA, HAError
+from .ha import HA, EntityState, HAError
 from .r2 import R2, R2AuthError, R2Error
 from .store import Item, Queue, State
 
@@ -87,6 +87,12 @@ def pages(keys: list[str]) -> int:
     return max(1, -(-len(keys) // 1000))
 
 
+def first_error[E: Exception](group: ExceptionGroup[E]) -> E:
+    """The first error of a group, also out of a group within."""
+    error = group.exceptions[0]
+    return first_error(error) if isinstance(error, ExceptionGroup) else error
+
+
 def iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat()
 
@@ -123,7 +129,14 @@ class Archive:
         self._wake = asyncio.Event()  # the queue has something new
         self._ready = asyncio.Event()  # the time zone is known
         self._restored = asyncio.Event()  # the index is there, or was read from R2
-        self._series: set[asyncio.Task] = set()  # picture series still being taken
+        self._series: set[asyncio.Task[None]] = set()  # picture series still being taken
+
+    @property
+    def zone(self) -> ZoneInfo:
+        """The time zone for what follows Home Assistant or waits for _ready:
+        it runs only once the zone is known."""
+        assert self.tz is not None, "the time zone is not known yet"
+        return self.tz
 
     # --- Status ---------------------------------------------------------------
     def health(self) -> list[Problem]:
@@ -361,7 +374,7 @@ class Archive:
                     tasks.create_task(self.follow_requests())
                     tasks.create_task(self.ha.wait_closed())
             except* HAError as group:
-                err = group.exceptions[0]
+                err = first_error(group)
                 delay = BACKOFF[min(failures, len(BACKOFF) - 1)]
                 if not err.down:
                     LOGGER.warning("Home Assistant: %s; connecting again in %d s", err, delay)
@@ -405,7 +418,7 @@ class Archive:
                 entry = a.log_entry(raw, self.cfg.log_entity)
                 if entry is None:
                     continue
-                key, day, body = a.log_object(entry, self.tz)
+                key, day, body = a.log_object(entry, self.zone)
                 self._enqueue(key, "log", day, body, "application/json")
                 newest = entry["when"] if newest is None else max(newest, entry["when"])
             if newest != self.state.data["log_cursor"]:
@@ -414,12 +427,14 @@ class Archive:
 
     async def follow_panel(self) -> None:
         panel = self.cfg.alarm_panel
-        if self.state.data["panel_cursor"] is None:
+        assert panel is not None  # ha_loop follows a panel only when one is set
+        cursor = self.state.data["panel_cursor"]
+        if cursor is None:
             # Snapshots start with the first start, nothing is rebuilt before it
             self.state.data["panel_cursor"] = iso(self.now())
             self.state.save()
         else:
-            await self.catch_up_panel()
+            await self.catch_up_panel(panel, cursor)
         # A change between the catch-up and the subscription is rebuilt at the
         # next start: the cursor only moves with changes handled
         async for event in self.ha.panel_changes(panel):
@@ -445,14 +460,13 @@ class Archive:
             self.state.data["panel_cursor"] = iso(moment)
             self.state.save()
 
-    async def catch_up_panel(self) -> None:
-        panel = self.cfg.alarm_panel
+    async def catch_up_panel(self, panel: str, cursor: str) -> None:
         # From just after the cursor: the state at that moment is the change the
         # cursor points to, which is handled. Asked from the cursor itself, Home
         # Assistant may answer with the state before that change instead, and the
         # row of the change, or the row it writes for the panel's unchanged state
         # when it starts, would pass as a change
-        start = datetime.fromisoformat(self.state.data["panel_cursor"]) + timedelta(microseconds=1)
+        start = datetime.fromisoformat(cursor) + timedelta(microseconds=1)
         records = (await self.ha.history([panel], iso(start))).get(panel) or []
         previous = records[0].get("s") if records else None
         for record in records[1:]:
@@ -488,7 +502,7 @@ class Archive:
                 reason=a.request_reason(data.get("reason") if isinstance(data, dict) else None),
             )
 
-    async def _entities(self, states: list[dict]) -> list[str]:
+    async def _entities(self, states: list[EntityState]) -> list[str]:
         if self.cfg.snapshot_all_entities:
             return sorted(s["entity_id"] for s in states)
         by_id = {s["entity_id"]: s for s in states}
@@ -509,7 +523,7 @@ class Archive:
         moment: datetime,
         old: str | None,
         new: str,
-        attributes: dict,
+        attributes: dict[str, object],
         user_id: str | None,
         reconstructed: bool,
         reason: str | None = None,
@@ -518,14 +532,14 @@ class Archive:
         one an automation asked for: then `old` and `attributes` come from the
         panel as it is, and every camera gives pictures."""
         requested = new == a.REQUEST
-        folder, day = a.snapshot_folder(moment, new, self.tz)
+        folder, day = a.snapshot_folder(moment, new, self.zone)
         if requested:
             # Every request is kept, also two at the same moment: the later one
             # gets the next free microsecond in its folder name
             slot = moment
             while self._done(day, folder + "meta.json"):
                 slot += timedelta(microseconds=1)
-                folder, day = a.snapshot_folder(slot, new, self.tz)
+                folder, day = a.snapshot_folder(slot, new, self.zone)
         elif self._done(day, folder + "meta.json"):
             return
         cameras = list(self.cfg.cameras if requested or new in self.cfg.camera_states else ())
@@ -551,10 +565,10 @@ class Archive:
             history = await self.ha.history(
                 entities, iso(moment), iso(moment + timedelta(milliseconds=1))
             )
-            states = []
+            states: list[a.ArchivedState] = []
             for entity in entities:
-                first = (history.get(entity) or [None])[0]
-                if first:
+                rows = history.get(entity)
+                if rows and (first := rows[0]):
                     changed = first.get("lc") or first.get("lu")
                     states.append(
                         {
@@ -660,7 +674,7 @@ class Archive:
                     continue
                 self._enqueue(folder + names[number], "snapshots", day, picture, "image/jpeg")
 
-    def _series_done(self, task: asyncio.Task) -> None:
+    def _series_done(self, task: asyncio.Task[None]) -> None:
         self._series.discard(task)
         if not task.cancelled() and (err := task.exception()) is not None:
             LOGGER.error("Picture series failed", exc_info=err)
@@ -750,7 +764,7 @@ class Archive:
             self._changed()
             await asyncio.sleep(self._next_usage_poll())
 
-    def _storage_sample(self, now: datetime, usage) -> None:
+    def _storage_sample(self, now: datetime, usage: Usage) -> None:
         """Keeps the highest storage per UTC day for the growth estimate (60 days)."""
         days = self.state.data["storage_days"]
         day = now.astimezone(UTC).date().isoformat()
@@ -784,7 +798,7 @@ class Archive:
             if not self.token_checked or expiry != self.token_expiry:
                 self.token_checked, self.token_expiry = True, expiry
                 self._changed()
-            if self.token_expiring():
+            if expiry is not None and self.token_expiring():
                 LOGGER.warning("api_token expires on %s; renew it and set the new one", iso(expiry))
             await asyncio.sleep(TOKEN_INTERVAL)
 

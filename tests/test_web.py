@@ -334,7 +334,7 @@ def test_problem_texts():
 
 async def test_user_without_person(tmp_path):
     archive, _ = seeded(tmp_path)
-    archive.ha.users = [{"id": "wd", "name": "Wall Display"}]
+    archive.ha.user_list = [{"id": "wd", "name": "Wall Display"}]
     web = Web(archive, Cache(tmp_path / "cache"))
     assert await web.user_name("wd") == "Wall Display"
     assert await web.user_name("u1") == "Kim"

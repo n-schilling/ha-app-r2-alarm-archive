@@ -8,8 +8,10 @@ import pytest
 
 from conftest import BERLIN, make_config, options, unzip
 from r2_archive import archive as a, config as cfg_module, discovery as d, guard as guard_module
-from r2_archive.cloudflare import Usage, parse_usage
+from r2_archive.app import first_error
+from r2_archive.cloudflare import CloudflareError, Usage, parse_usage
 from r2_archive.guard import LIMITS, Guard
+from r2_archive.ha import HAError
 from r2_archive.store import Queue, State
 
 MONTH = (2026, 10)
@@ -100,6 +102,18 @@ def test_guard_stays_ten_percent_below():
 def test_guard_off_allows_everything():
     guard = Guard(enabled=False)
     assert guard.allows(0, MONTH, class_a=10**9) and guard.limit_reached(0, MONTH) is False
+
+
+def test_first_error_of_nested_groups():
+    error = HAError("closed", down=True)
+    assert first_error(ExceptionGroup("one", [error, HAError("later")])) is error
+    assert first_error(ExceptionGroup("outer", [ExceptionGroup("inner", [error])])) is error
+
+
+@pytest.mark.parametrize("data", [{}, {"data": None}, {"data": {"viewer": {"accounts": []}}}])
+def test_no_usage_in_the_answer(data):
+    with pytest.raises(CloudflareError, match="no R2 usage in the answer"):
+        parse_usage(data)
 
 
 def test_parse_usage():

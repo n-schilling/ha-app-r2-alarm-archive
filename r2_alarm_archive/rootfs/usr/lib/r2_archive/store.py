@@ -10,14 +10,14 @@ meta file written after it; without the meta file it does not exist.
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 import logging
 import os
 from pathlib import Path
 import shutil
 import time
-from typing import Any
+from typing import TypedDict
 
 LOGGER = logging.getLogger(__name__)
 
@@ -123,16 +123,10 @@ class Queue:
         seq = self._next
         self._next += 1
         write_atomic(self._folder / f"{seq:010d}.bin", body)
-        meta = {
-            "key": key,
-            "kind": kind,
-            "day": day,
-            "content_type": content_type,
-            "size": len(body),
-            "queued": time.time(),
-        }
+        item = Item(seq, key, kind, day, content_type, len(body), time.time())
+        meta = {name: value for name, value in asdict(item).items() if name != "seq"}
         write_atomic(self._folder / f"{seq:010d}.json", json.dumps(meta).encode())
-        self._items[seq] = Item(seq=seq, **meta)
+        self._items[seq] = item
         self._keys.add(key)
         return True
 
@@ -157,6 +151,24 @@ class Queue:
         return {item.day for item in self._items.values()}
 
 
+class Summary(TypedDict):
+    covered: list[str]  # the keys and snapshot folders the summary files name
+    files: int  # the summary and its supplements
+
+
+class StateData(TypedDict):
+    """What the state file holds."""
+
+    log_cursor: float | None  # "when" of the newest queued log entry
+    panel_cursor: str | None  # time of the newest panel change handled
+    installed: str | None  # local date of the first start
+    uploaded: dict[str, list[str]]  # day -> keys confirmed by R2
+    summaries: dict[str, Summary]  # by day
+    last_upload: str | None
+    last_summary: str | None
+    storage_days: dict[str, list[int]]  # UTC date -> [account bytes, bucket bytes]
+
+
 class State:
     """JSON state with a few known fields, saved by save(). Which keys are
     uploaded per day is also kept as sets, for quick lookups."""
@@ -164,17 +176,19 @@ class State:
     def __init__(self, path: Path) -> None:
         self._path = path
         try:
-            self.data: dict[str, Any] = json.loads(path.read_text())
+            stored = json.loads(path.read_text())
         except OSError, ValueError:
-            self.data = {}
-        self.data.setdefault("log_cursor", None)  # "when" of the newest queued log entry
-        self.data.setdefault("panel_cursor", None)  # time of the newest panel change handled
-        self.data.setdefault("installed", None)  # local date of the first start
-        self.data.setdefault("uploaded", {})  # day -> keys confirmed by R2
-        self.data.setdefault("summaries", {})  # day -> {"covered": [...], "files": n}
+            stored = {}
+        # What a new or older file lacks is added right below
+        self.data: StateData = stored
+        self.data.setdefault("log_cursor", None)
+        self.data.setdefault("panel_cursor", None)
+        self.data.setdefault("installed", None)
+        self.data.setdefault("uploaded", {})
+        self.data.setdefault("summaries", {})
         self.data.setdefault("last_upload", None)
         self.data.setdefault("last_summary", None)
-        self.data.setdefault("storage_days", {})  # UTC date -> [account bytes, bucket bytes]
+        self.data.setdefault("storage_days", {})
         self._sets = {day: set(keys) for day, keys in self.data["uploaded"].items()}
         # Days whose summary covers every uploaded key
         self._complete: set[str] = set()
@@ -195,6 +209,11 @@ class State:
     def set_summary(self, day: str, covered: list[str], files: int) -> None:
         self.data["summaries"][day] = {"covered": covered, "files": files}
         self._complete.discard(day)
+
+    def summary_files(self, day: str) -> int:
+        """How many summary files the day has: the summary and its supplements."""
+        done = self.data["summaries"].get(day)
+        return done["files"] if done else 0
 
     def summary_complete(self, day: str) -> bool:
         """Whether the day has a summary that covers every uploaded key."""

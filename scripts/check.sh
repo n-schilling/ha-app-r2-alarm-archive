@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs locally what the CI workflow runs, so a push only confirms what already
-# passed here: the changelog check, shellcheck, ruff, the tests, the image
+# passed here: the changelog check, shellcheck, ruff, mypy, the tests, the image
 # built and started for this machine's architecture, and the Page check on
 # that image. Keep the steps in step with .github/workflows/ci.yaml.
 #
@@ -9,7 +9,7 @@
 # The tools come from .venv when there is one (python3.15 -m venv .venv &&
 # .venv/bin/pip install --require-hashes -r r2_alarm_archive/requirements.txt &&
 # .venv/bin/pip install -r requirements_test.txt), otherwise from PATH. The app configuration linter
-# (frenck/action-addon-linter) runs in CI only. The image steps need Docker;
+# (frenck/action-addon-linter) runs in CI only. mypy runs through uv. The image steps need Docker;
 # CI builds both architectures. The Page check needs Playwright in
 # .venv-shots (see the header of scripts/screenshots.py).
 set -uo pipefail
@@ -62,6 +62,10 @@ run "Shell scripts" .github/scripts/pinned.sh shellcheck --shell=bash --severity
     r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/finish scripts/check.sh tests/apparmor.sh
 run "Ruff check" .github/scripts/pinned.sh ruff check .
 run "Ruff format" .github/scripts/pinned.sh ruff format --check .
+# mypy (mypy.ini) in the version of requirements_test.txt, against the image's
+# packages in the versions of its requirements.txt, whatever .venv holds
+run "Strict typing" uv run -q --no-project -p 3.15 --with-requirements requirements_test.txt \
+    --with-requirements r2_alarm_archive/requirements.txt mypy
 run "Tests" "$PYTEST" -q --cov=r2_archive --cov-report=term-missing:skip-covered --cov-fail-under=97
 
 build() {

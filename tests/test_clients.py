@@ -59,6 +59,24 @@ class FakeCore:
                         "result": {"time_zone": "Europe/Berlin"},
                     }
                 )
+            elif kind == "get_states":
+                await ws.send_json(
+                    {
+                        "id": msg_id,
+                        "type": "result",
+                        "success": True,
+                        "result": [{"entity_id": "person.nora", "state": "home"}],
+                    }
+                )
+            elif kind == "config/auth/list":
+                await ws.send_json(
+                    {
+                        "id": msg_id,
+                        "type": "result",
+                        "success": True,
+                        "result": [{"id": "wd", "name": "Wall Display"}],
+                    }
+                )
             elif kind == "logbook/event_stream":
                 assert data["entity_ids"] == ["input_boolean.alarm_log"]
                 await ws.send_json(
@@ -129,6 +147,8 @@ async def test_websocket(core):
     _fake, ha, _, _ = core
     await ha.connect()
     assert (await ha.config())["time_zone"] == "Europe/Berlin"
+    assert await ha.states() == [{"entity_id": "person.nora", "state": "home"}]
+    assert await ha.users() == [{"id": "wd", "name": "Wall Display"}]
     history = await ha.history(["a.b"], "2026-10-31T00:00:00+00:00")
     assert history == {"a.b": [{"s": "on", "lu": 1.0}]}
     events = []

@@ -3,8 +3,10 @@ account (GraphQL Analytics) and the lifecycle and lock rules of the bucket."""
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any, TypedDict
 
 import aiohttp
 
@@ -64,6 +66,104 @@ query R2Usage($account: string!, $monthStart: Time!, $dayStart: Time!, $end: Tim
 """
 
 
+# The JSON of the API, as far as the app reads it. Every key may be missing
+class ApiError(TypedDict, total=False):
+    message: str
+
+
+class Dimensions(TypedDict, total=False):
+    actionType: str
+    bucketName: str
+
+
+class RequestSum(TypedDict, total=False):
+    requests: int
+
+
+class StorageMax(TypedDict, total=False):
+    payloadSize: int
+    metadataSize: int
+
+
+class OperationsGroup(TypedDict, total=False):
+    sum: RequestSum | None
+    dimensions: Dimensions | None
+
+
+class StorageGroup(TypedDict, total=False):
+    max: StorageMax | None
+    dimensions: Dimensions | None
+
+
+class AccountUsage(TypedDict, total=False):
+    operations: list[OperationsGroup] | None
+    storage: list[StorageGroup] | None
+
+
+class Viewer(TypedDict, total=False):
+    accounts: list[AccountUsage]
+
+
+class UsageData(TypedDict, total=False):
+    viewer: Viewer
+
+
+class RuleConditions(TypedDict, total=False):
+    prefix: str
+
+
+class RuleAge(TypedDict, total=False):
+    maxAge: int  # seconds
+
+
+class DeleteTransition(TypedDict, total=False):
+    condition: RuleAge | None
+
+
+class LifecycleRule(TypedDict, total=False):
+    enabled: bool
+    conditions: RuleConditions | None
+    deleteObjectsTransition: DeleteTransition | None
+
+
+class LockCondition(TypedDict, total=False):
+    type: str  # Age, Date or Indefinite
+    maxAgeSeconds: int
+    date: str
+
+
+class LockRule(TypedDict, total=False):
+    enabled: bool
+    prefix: str
+    condition: LockCondition | None
+
+
+class Token(TypedDict, total=False):
+    status: str
+    expires_on: str | None
+
+
+class UsageAnswer(TypedDict, total=False):
+    data: UsageData | None
+    errors: list[ApiError] | None
+
+
+class Rules[Rule](TypedDict, total=False):
+    rules: list[Rule] | None
+
+
+class RulesAnswer[Rule](TypedDict, total=False):
+    success: bool
+    errors: list[ApiError]
+    result: Rules[Rule] | None
+
+
+class TokenAnswer(TypedDict, total=False):
+    success: bool
+    errors: list[ApiError]
+    result: Token | None
+
+
 class CloudflareError(Exception):
     """The API could not be reached, refused the token or answered with errors."""
 
@@ -90,9 +190,9 @@ def bucket_names(bucket: str, jurisdiction: str) -> set[str]:
     return {bucket} if jurisdiction == "default" else {bucket, f"{jurisdiction}_{bucket}"}
 
 
-def parse_usage(data: dict, own: set[str] = frozenset()) -> Usage:
+def parse_usage(data: UsageAnswer, own: AbstractSet[str] = frozenset()) -> Usage:
     try:
-        account = data["data"]["viewer"]["accounts"][0]
+        account = (data["data"] or {})["viewer"]["accounts"][0]
     except (KeyError, IndexError, TypeError) as err:
         raise CloudflareError(f"no R2 usage in the answer: {data.get('errors') or data}") from err
     ops = {"a": 0, "b": 0, "own_a": 0, "own_b": 0}
@@ -111,14 +211,20 @@ def parse_usage(data: dict, own: set[str] = frozenset()) -> Usage:
             if dims.get("bucketName") in own:
                 ops["own_" + kind] += requests
     storage = own_storage = 0
-    for group in account.get("storage") or []:
-        size = int((group.get("max") or {}).get("payloadSize") or 0) + int(
-            (group.get("max") or {}).get("metadataSize") or 0
+    for stored in account.get("storage") or []:
+        size = int((stored.get("max") or {}).get("payloadSize") or 0) + int(
+            (stored.get("max") or {}).get("metadataSize") or 0
         )
         storage += size
-        if (group.get("dimensions") or {}).get("bucketName") in own:
+        if (stored.get("dimensions") or {}).get("bucketName") in own:
             own_storage += size
     return Usage(ops["a"], ops["b"], storage, ops["own_a"], ops["own_b"], own_storage)
+
+
+def rules_of[Rule](what: str, answer: RulesAnswer[Rule]) -> list[Rule]:
+    if not answer.get("success", False):
+        raise CloudflareError(f"{what} rules: {answer.get('errors')}")
+    return list((answer.get("result") or {}).get("rules") or [])
 
 
 class Cloudflare:
@@ -141,10 +247,12 @@ class Cloudflare:
         self._api = api
         self._timeout = aiohttp.ClientTimeout(total=30)
 
-    async def _json(self, method: str, url: str, **kwargs) -> dict:
+    async def _json(self, method: str, url: str, body: dict[str, object] | None = None) -> Any:
+        """The JSON of an answer; what it holds depends on the request, the
+        caller gives it its type."""
         try:
             async with self._http.request(
-                method, url, headers=self._headers, timeout=self._timeout, **kwargs
+                method, url, headers=self._headers, timeout=self._timeout, json=body
             ) as resp:
                 if resp.status in (401, 403):
                     raise CloudflareError(
@@ -165,26 +273,23 @@ class Cloudflare:
             "dayStart": (now - timedelta(days=1)).isoformat(),
             "end": now.isoformat(),
         }
-        data = await self._json(
-            "POST", f"{self._api}/graphql", json={"query": USAGE_QUERY, "variables": variables}
+        data: UsageAnswer = await self._json(
+            "POST", f"{self._api}/graphql", body={"query": USAGE_QUERY, "variables": variables}
         )
-        if data.get("errors"):
-            raise CloudflareError(f"GraphQL: {data['errors'][0].get('message', data['errors'])}")
+        if errors := data.get("errors"):
+            raise CloudflareError(f"GraphQL: {errors[0].get('message', errors)}")
         return parse_usage(data, bucket_names(self._bucket, self._jurisdiction))
 
-    async def _rules(self, what: str) -> list[dict]:
-        data = await self._json(
-            "GET", f"{self._api}/accounts/{self._account}/r2/buckets/{self._bucket}/{what}"
-        )
-        if not data.get("success", False):
-            raise CloudflareError(f"{what} rules: {data.get('errors')}")
-        return list((data.get("result") or {}).get("rules") or [])
+    def _bucket_url(self, what: str) -> str:
+        return f"{self._api}/accounts/{self._account}/r2/buckets/{self._bucket}/{what}"
 
-    async def lifecycle_rules(self) -> list[dict]:
-        return await self._rules("lifecycle")
+    async def lifecycle_rules(self) -> list[LifecycleRule]:
+        answer: RulesAnswer[LifecycleRule] = await self._json("GET", self._bucket_url("lifecycle"))
+        return rules_of("lifecycle", answer)
 
-    async def lock_rules(self) -> list[dict]:
-        return await self._rules("lock")
+    async def lock_rules(self) -> list[LockRule]:
+        answer: RulesAnswer[LockRule] = await self._json("GET", self._bucket_url("lock"))
+        return rules_of("lock", answer)
 
     async def token_expiry(self) -> datetime | None:
         """When api_token expires, None when it never does. Any token may
@@ -202,7 +307,7 @@ class Cloudflare:
                         continue
                     if resp.status != 200:
                         raise CloudflareError(f"{url}: HTTP {resp.status}")
-                    data = await resp.json()
+                    data: TokenAnswer = await resp.json()
             except (aiohttp.ClientError, TimeoutError, ValueError) as err:
                 raise CloudflareError(f"{url}: {err or type(err).__name__}") from err
             result = data.get("result") or {}

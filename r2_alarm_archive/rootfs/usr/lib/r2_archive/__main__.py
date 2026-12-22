@@ -5,6 +5,7 @@ gone."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import contextlib
 import json
 import logging
@@ -40,7 +41,10 @@ def payload(value: object) -> str:
     return str(value)
 
 
-async def find_broker(cfg: cfg_module.Config, lookup=cfg_module.supervisor_mqtt) -> dict:
+async def find_broker(
+    cfg: cfg_module.Config,
+    lookup: Callable[[], cfg_module.Broker] = cfg_module.supervisor_mqtt,
+) -> cfg_module.Broker:
     """The broker from the options, else the one the Supervisor knows. Without
     one it asks again and again: the archive works on meanwhile, only its
     status does not reach Home Assistant."""
@@ -180,6 +184,7 @@ def main() -> None:
 
     async def main_task() -> None:
         task = asyncio.current_task()
+        assert task is not None  # a coroutine always runs in one
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, task.cancel)

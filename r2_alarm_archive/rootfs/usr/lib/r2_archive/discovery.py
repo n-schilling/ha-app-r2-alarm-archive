@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 BASE = "r2_alarm_archive"
 AVAILABILITY = f"{BASE}/availability"
@@ -28,11 +27,11 @@ def device_topic(prefix: str) -> str:
     return f"{prefix}/device/{BASE}/config"
 
 
-def _entity(platform: str, uid: str, name: str, **extra: Any) -> dict[str, Any]:
+def _entity(platform: str, uid: str, name: str, **extra: object) -> dict[str, object]:
     return {"platform": platform, "name": name, "unique_id": f"{BASE}_{uid}", **extra}
 
 
-def components() -> dict[str, dict]:
+def components() -> dict[str, dict[str, object]]:
     on_off = {"payload_on": "ON", "payload_off": "OFF"}
     return {
         # The one entity for dashboards: on while the log reaches R2
@@ -109,8 +108,8 @@ def components() -> dict[str, dict]:
     }
 
 
-def device_payload(ctx: Context) -> dict[str, Any]:
-    device: dict[str, Any] = {
+def device_payload(ctx: Context) -> dict[str, object]:
+    device: dict[str, object] = {
         "identifiers": [BASE],
         "name": NAME,
         "manufacturer": "n-schilling",

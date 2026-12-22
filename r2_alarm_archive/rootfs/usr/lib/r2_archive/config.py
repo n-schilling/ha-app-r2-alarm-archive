@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
+from typing import TypedDict
 import urllib.request
 
 from .archive import PANEL_STATES
@@ -20,6 +22,50 @@ ENTITY_ID = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 class ConfigError(Exception):
     """The options are incomplete or invalid."""
+
+
+class Broker(TypedDict):
+    host: str
+    port: int
+    username: str | None
+    password: str | None
+
+
+class MqttService(TypedDict, total=False):
+    """The Supervisor's answer about the MQTT service."""
+
+    host: str
+    port: int
+    username: str | None
+    password: str | None
+
+
+class Options(TypedDict, total=False):
+    """options.json, as the schema in config.yaml has the Supervisor write it."""
+
+    account_id: str
+    bucket: str
+    jurisdiction: str
+    access_key_id: str
+    secret_access_key: str
+    api_token: str | None
+    free_tier_guard: bool
+    log_entity: str
+    alarm_panel: str | None
+    snapshot_states: list[str]
+    snapshot_entities: list[str]
+    snapshot_all_entities: bool
+    cameras: list[str]
+    camera_states: list[str]
+    camera_pictures: int
+    camera_interval: int
+    r2_check_interval: int
+    discovery_prefix: str
+    mqtt_host: str | None
+    mqtt_port: int | None
+    mqtt_username: str | None
+    mqtt_password: str | None
+    log_level: str
 
 
 @dataclass(frozen=True)
@@ -42,7 +88,7 @@ class Config:
     camera_interval: int  # seconds between the pictures of a series
     r2_check_interval: int  # minutes between checks of the R2 connection
     # The broker from the options; None: ask the Supervisor (see supervisor_mqtt)
-    mqtt: dict | None
+    mqtt: Broker | None
     discovery_prefix: str
     log_level: str
 
@@ -51,7 +97,7 @@ class BrokerUnavailable(Exception):
     """The Supervisor knows no MQTT broker (yet)."""
 
 
-def supervisor_mqtt() -> dict:
+def supervisor_mqtt() -> Broker:
     """The broker the Supervisor knows, e.g. the Mosquitto broker app."""
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
@@ -61,7 +107,7 @@ def supervisor_mqtt() -> dict:
     )
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.load(resp)["data"]
+            data: MqttService = json.load(resp)["data"]
     except (OSError, ValueError, KeyError) as err:
         raise BrokerUnavailable(
             f"no MQTT broker available from the Supervisor ({err}); "
@@ -75,7 +121,7 @@ def supervisor_mqtt() -> dict:
     }
 
 
-def _entities(name: str, raw: object) -> tuple[str, ...]:
+def _entities(name: str, raw: Iterable[object] | None) -> tuple[str, ...]:
     values = tuple(str(v).strip() for v in (raw or []) if str(v).strip())
     if bad := [v for v in values if not ENTITY_ID.match(v)]:
         raise ConfigError(f"{name}: {', '.join(bad)} is no entity ID")
@@ -84,6 +130,8 @@ def _entities(name: str, raw: object) -> tuple[str, ...]:
 
 def _number(name: str, raw: object, low: int, high: int) -> int:
     try:
+        if not isinstance(raw, (str, int, float)):
+            raise TypeError(f"{type(raw).__name__} is no number")
         value = int(raw)
     except (TypeError, ValueError) as err:
         raise ConfigError(f"{name} must be a number from {low} to {high}, not {raw!r}") from err
@@ -94,7 +142,7 @@ def _number(name: str, raw: object, low: int, high: int) -> int:
 
 def load(path: Path = OPTIONS) -> Config:
     try:
-        opts = json.loads(path.read_text())
+        opts: Options = json.loads(path.read_text())
     except (OSError, ValueError) as err:
         raise ConfigError(f"{path} not readable: {err}") from err
 
@@ -142,7 +190,7 @@ def load(path: Path = OPTIONS) -> Config:
             "Workers R2 Storage Read); or turn the guard off"
         )
 
-    mqtt = None
+    mqtt: Broker | None = None
     if opts.get("mqtt_host"):
         mqtt = {
             "host": str(opts["mqtt_host"]),

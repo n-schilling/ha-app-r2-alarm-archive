@@ -60,6 +60,9 @@ jobs:
         run: |
           ruff check .
           ruff format --check .
+      - name: Strict typing
+        # mypy.ini; here, not in Lint, because it needs the image's packages installed above
+        run: mypy
       - name: Test
         # The coverage reached, rounded down; raised with it, never lowered
         run: pytest -v --cov=r2_archive --cov-report=term-missing --cov-fail-under=97

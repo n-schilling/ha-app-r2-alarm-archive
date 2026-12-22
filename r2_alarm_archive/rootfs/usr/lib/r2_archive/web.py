@@ -40,12 +40,16 @@ from pathlib import Path
 import re
 import tempfile
 import time
+from typing import IO
 from urllib.parse import quote
 import zipfile
+from zoneinfo import ZoneInfo
 
 from aiohttp import web
+from aiohttp.typedefs import Handler
 
 from . import archive as a
+from .app import Archive, Problem
 from .guard import FREE_CLASS_A, FREE_CLASS_B, FREE_STORAGE, LIMITS, utc_month
 from .r2 import R2Error
 from .store import write_atomic
@@ -519,9 +523,9 @@ def number(n: float, lang: str) -> str:
     return text.replace(",", ".") if lang == "de" else text
 
 
-def problem_text(p: str, lang: str) -> str:
+def problem_text(p: Problem, lang: str) -> str:
     """A problem of Archive.health in the page's language."""
-    code = getattr(p, "code", None)
+    code = p.code
     if lang != "de" or code not in PROBLEMS_DE:
         return str(p)
     params = dict(p.params)
@@ -601,7 +605,7 @@ class Blocked(Exception):
 class Web:
     def __init__(
         self,
-        archive,
+        archive: Archive,
         cache: Cache,
         allowed_peers: set[str] | None = None,
         slug: str | None = None,
@@ -639,7 +643,7 @@ class Web:
             await runner.cleanup()
 
     @web.middleware
-    async def _only_ingress(self, request: web.Request, handler):
+    async def _only_ingress(self, request: web.Request, handler: Handler) -> web.StreamResponse:
         if self.allowed and request.remote not in self.allowed:
             raise web.HTTPForbidden(text="only through Home Assistant")
         return await handler(request)
@@ -655,7 +659,7 @@ class Web:
         response.headers.setdefault("Cache-Control", "no-store")
 
     @web.middleware
-    async def _language(self, request: web.Request, handler):
+    async def _language(self, request: web.Request, handler: Handler) -> web.StreamResponse:
         REQUEST_LANG.set(
             lang_of(
                 request.headers.get("Cookie"),
@@ -674,26 +678,26 @@ class Web:
         return REQUEST_LANG.get() or lang_of(None, self.archive.language)
 
     @property
-    def tz(self):
+    def tz(self) -> ZoneInfo | None:
         return self.archive.tz
 
-    def local(self, value) -> datetime | None:
+    def local(self, value: object) -> datetime | None:
         if not value:
             return None
         moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
         return moment.astimezone(self.tz) if self.tz else moment
 
-    def when(self, value) -> str:
+    def when(self, value: object) -> str:
         local = self.local(value)
         if local is None:
             return "–"
         return local.strftime("%d.%m.%Y %H:%M:%S" if self.lang == "de" else "%Y-%m-%d %H:%M:%S")
 
-    def clock(self, value) -> str:
+    def clock(self, value: object) -> str:
         local = self.local(value)
         return local.strftime("%H:%M:%S") if local else "–"
 
-    def panel_state(self, state) -> str:
+    def panel_state(self, state: object) -> str:
         if state is None:
             return "–"
         return PANEL_STATES[self.lang].get(str(state), str(state))
@@ -717,7 +721,7 @@ class Web:
                 ):
                     return str(state["attributes"].get("friendly_name") or state["entity_id"])
             # Users without a person, e.g. a wall display's login
-            for user in await self.archive.ha.call({"type": "config/auth/list"}):
+            for user in await self.archive.ha.users():
                 if user.get("id") == user_id and user.get("name"):
                     return str(user["name"])
         except Exception as err:  # the page still shows the ID
@@ -858,7 +862,7 @@ class Web:
         """The start page in the view of `?tab=`, the first one without it."""
         view = request.query.get("tab")
         handler = {"overview": self.overview, "details": self.details, "queue": self.queue}
-        return await handler.get(view if view in TABS else TABS[0])(request)
+        return await handler[view if view in TABS else TABS[0]](request)
 
     async def icon(self, request: web.Request) -> web.Response:
         """The app's icon for the header, from the image itself."""
@@ -915,10 +919,9 @@ class Web:
         archive = self.archive
         guard = archive.guard
         notes = "" if guard.enabled else f'<p class="muted">{self.t("guard_off")}</p>'
-        totals = guard.totals()
-        if totals is None:
+        usage, totals = guard.usage, guard.totals()
+        if usage is None or totals is None:
             return f'{notes}<p class="muted">{self.t("no_figure")}</p>'
-        usage = guard.usage
         now = archive.now().astimezone(UTC)
         days_in_month = calendar.monthrange(now.year, now.month)[1]
         elapsed = max(
@@ -982,7 +985,7 @@ class Web:
         """(entries, snapshots, alarms, summary files) of a day from the index."""
         logs, folders = self.day_keys(day)
         alarms = sum(1 for f in folders if self.folder_state(f) == "triggered")
-        files = (self.archive.state.data["summaries"].get(day) or {}).get("files", 0)
+        files = self.archive.state.summary_files(day)
         return len(logs), len(folders), alarms, files
 
     async def details(self, request: web.Request) -> web.Response:
@@ -1099,7 +1102,7 @@ class Web:
             snaps,
             self.t("none"),
         )
-        files = (self.archive.state.data["summaries"].get(day) or {}).get("files", 0)
+        files = self.archive.state.summary_files(day)
         rows = []
         for part in range(files):
             key = a.summary_key(day, part)
@@ -1144,8 +1147,10 @@ class Web:
         link = html.escape(quote(folder, safe="/"), quote=True)
         back = f"/day/{day}"
         try:
-            meta = json.loads(await self.read(folder + "/meta.json"))
-            states = json.loads(gzip.decompress(await self.read(folder + "/zustand.json.gz")))
+            meta: a.SnapshotMeta = json.loads(await self.read(folder + "/meta.json"))
+            states: a.SnapshotStates = json.loads(
+                gzip.decompress(await self.read(folder + "/zustand.json.gz"))
+            )
         except Blocked:
             return self.page(
                 request,
@@ -1287,8 +1292,7 @@ class Web:
             logs, _ = self.day_keys(day)
             keys = sorted(k for k in data["uploaded"].get(day, []) if a.valid_key(k))
             keys += [
-                a.summary_key(day, part)
-                for part in range((data["summaries"].get(day) or {}).get("files", 0))
+                a.summary_key(day, part) for part in range(self.archive.state.summary_files(day))
             ]
             plan.append((day, set(logs), keys))
         # Better no ZIP than half of one: the guard must allow every read up front
@@ -1318,7 +1322,9 @@ class Web:
             await response.write_eof()
         return response
 
-    async def _write_zip(self, tmp, root: str, plan: list[tuple[str, set[str], list[str]]]) -> None:
+    async def _write_zip(
+        self, tmp: IO[bytes], root: str, plan: list[tuple[str, set[str], list[str]]]
+    ) -> None:
         missing: list[str] = []
         limit = asyncio.Semaphore(EXPORT_READS)
 

@@ -9,6 +9,7 @@ Without a recent usage figure nothing passes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 import time
 from typing import NamedTuple
 
@@ -90,9 +91,9 @@ class Guard:
         """Whether these operations keep every figure below its limit."""
         if not self.enabled:
             return True
-        if not self.valid(now, month):
-            return False
         totals = self.totals()
+        if totals is None or not self.valid(now, month):
+            return False
         return (
             totals["class_a"] + class_a < LIMITS["class_a"]
             and totals["class_b"] + class_b < LIMITS["class_b"]
@@ -126,6 +127,6 @@ class Guard:
         return {k: round(100 * totals[k] / free[k], 2) for k in free}
 
 
-def utc_month(now_utc) -> tuple[int, int]:
+def utc_month(now_utc: datetime) -> tuple[int, int]:
     start = month_start(now_utc)
     return start.year, start.month
