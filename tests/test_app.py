@@ -10,7 +10,7 @@ import logging
 import pytest
 
 from conftest import BERLIN, Clock, FakeCloudflare, FakeHA, FakeR2, make_config, unzip
-from r2_archive import app as app_module
+from r2_archive import app as app_module, archive as a
 from r2_archive.app import Archive
 from r2_archive.cloudflare import Usage
 from r2_archive.ha import HAError
@@ -100,8 +100,6 @@ async def test_log_is_queued_and_uploaded(tmp_path):
 
 async def test_existing_object_counts_as_uploaded(tmp_path):
     archive, _ha, r2, _, _ = build(tmp_path)
-    from r2_archive import archive as a
-
     entry = a.log_entry(log_event((T1, "ALARM"))["events"][0], LOG)
     key, day, body = a.log_object(entry, BERLIN)
     r2.objects[key] = body
@@ -316,8 +314,6 @@ async def test_rules_loop_only_logs(tmp_path, caplog):
 
 
 def _log_args(when, message):
-    from r2_archive import archive as a
-
     entry = a.log_entry({"entity_id": LOG, "message": message, "when": when}, LOG)
     key, day, body = a.log_object(entry, BERLIN)
     return key, "log", day, body, "application/json"
@@ -585,6 +581,29 @@ async def test_index_is_read_from_r2_when_empty(tmp_path):
     archive._restored.clear()
     await archive.restore_index()
     assert archive._restored.is_set() and not r2.calls
+
+
+@pytest.mark.parametrize("content", ["[]", '{"uploaded": 5}', '{"uploaded": {"2026-10-31": 5}}'])
+async def test_start_with_a_damaged_state_rebuilds_the_index(tmp_path, caplog, content):
+    """The index comes from the bucket, nothing archived is sent again, what is
+    new is, and the next start finds a good state."""
+    entry = a.log_entry(log_event((T1, "ALARM"))["events"][0], LOG)
+    known, _, body = a.log_object(entry, BERLIN)
+    (tmp_path / "state.json").write_text(content)
+    archive, ha, r2, _, _ = build(tmp_path)
+    archive._restored.clear()
+    r2.objects.update({known: body, "zusammenfassung/2026/10/2026-10-30.txt": b"s"})
+    async with running(archive.restore_index(), archive.follow_log(), archive.upload_loop()):
+        await ha.log_events.put(log_event((T1, "ALARM"), (T2, "Entschärft")))
+        await settle(lambda: len(r2.objects) == 3 and not len(archive.queue))
+    puts = [key for method, key in r2.calls if method == "PUT"]
+    assert len(puts) == 1 and puts[0] != known
+    assert archive.state.summary_files("2026-10-30") == 1
+    assert sum("state.json is damaged" in r.getMessage() for r in caplog.records) == 1
+    assert (tmp_path / "state.json.broken").read_text() == content
+    again = State(tmp_path / "state.json")
+    assert sorted(again.data["uploaded"]["2026-10-31"]) == sorted([known, *puts])
+    assert again.data["log_cursor"] == T2
 
 
 async def test_restore_waits_for_r2(tmp_path):

@@ -22,7 +22,7 @@ from .app import BACKOFF, Archive
 from .cloudflare import Cloudflare
 from .ha import HA
 from .r2 import R2
-from .store import Queue, State
+from .store import Queue, State, StateError
 from .web import Cache, Web, host_slug
 
 LOGGER = logging.getLogger("r2_archive")
@@ -196,7 +196,7 @@ def main() -> None:
     LOGGER.info("R2 Alarm Archive %s", os.environ.get("APP_VERSION", ""))
     try:
         asyncio.run(main_task())
-    except* cfg_module.ConfigError as group:
+    except* (cfg_module.ConfigError, StateError) as group:
         LOGGER.error("%s", group.exceptions[0])
         sys.exit(1)
 

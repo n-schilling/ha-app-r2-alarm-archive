@@ -9,15 +9,17 @@ meta file written after it; without the meta file it does not exist.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import contextlib
 from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime
 import json
 import logging
 import os
 from pathlib import Path
 import shutil
 import time
-from typing import TypedDict
+from typing import Any, TypedDict
 
 LOGGER = logging.getLogger(__name__)
 
@@ -170,18 +172,94 @@ class StateData(TypedDict):
     storage_days: dict[str, list[int]]  # UTC date -> [account bytes, bucket bytes]
 
 
+class StateError(Exception):
+    """The state file is there, but cannot be read or, damaged, not be set aside."""
+
+
+def _is_day(value: object) -> bool:
+    try:
+        return isinstance(value, str) and bool(date.fromisoformat(value))
+    except ValueError:
+        return False
+
+
+def _is_moment(value: object) -> bool:
+    try:
+        return isinstance(value, str) and datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def _is_epoch(value: object) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        datetime.fromtimestamp(value - 1, UTC)
+    except ValueError, OverflowError, OSError:
+        return False
+    return True
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_texts(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(text, str) for text in value)
+
+
+def _is_summary(value: object) -> bool:
+    return (
+        isinstance(value, dict)
+        and _is_texts(value.get("covered"))
+        and _is_count(value.get("files"))
+    )
+
+
+def _is_storage(value: object) -> bool:
+    return isinstance(value, list) and len(value) == 2 and all(_is_count(n) for n in value)
+
+
+def _by_day(value: object, check: Callable[[object], bool]) -> bool:
+    return isinstance(value, dict) and all(_is_day(d) and check(v) for d, v in value.items())
+
+
+# The form of each field of StateData, as every version of the app wrote it
+FORM: dict[str, Callable[[object], bool]] = {
+    "log_cursor": lambda v: v is None or _is_epoch(v),
+    "panel_cursor": lambda v: v is None or _is_moment(v),
+    "installed": lambda v: v is None or _is_day(v),
+    "time_zone": lambda v: v is None or isinstance(v, str),
+    "uploaded": lambda v: _by_day(v, _is_texts),
+    "summaries": lambda v: _by_day(v, _is_summary),
+    "last_upload": lambda v: v is None or _is_moment(v),
+    "last_summary": lambda v: v is None or _is_moment(v),
+    "storage_days": lambda v: _by_day(v, _is_storage),
+}
+
+
+def damage(stored: object) -> str | None:
+    """What is wrong with the content of a state file, None when nothing is. A
+    field may be missing: older versions of the app did not know all of them."""
+    if not isinstance(stored, dict):
+        return "no JSON object"
+    wrong = [name for name, check in FORM.items() if name in stored and not check(stored[name])]
+    return f"wrong content in {', '.join(wrong)}" if wrong else None
+
+
 class State:
     """JSON state with a few known fields, saved by save(). Which keys are
-    uploaded per day is also kept as sets, for quick lookups."""
+    uploaded per day is also kept as sets, for quick lookups.
+
+    A damaged file is set aside as <name>.broken and the state starts empty; the
+    index then comes from the bucket (Archive.restore_index). A file that is
+    there but cannot be read may be a good one: StateError, so that no save
+    overwrites it."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
-        try:
-            stored = json.loads(path.read_text())
-        except OSError, ValueError:
-            stored = {}
         # What a new or older file lacks is added right below
-        self.data: StateData = stored
+        self.data: StateData = self._load()
         self.data.setdefault("log_cursor", None)
         self.data.setdefault("panel_cursor", None)
         self.data.setdefault("installed", None)
@@ -194,6 +272,40 @@ class State:
         self._sets = {day: set(keys) for day, keys in self.data["uploaded"].items()}
         # Days whose summary covers every uploaded key
         self._complete: set[str] = set()
+
+    def _load(self) -> Any:
+        """The content of the file, checked against FORM; {} without a file (the
+        first start) or with a damaged one."""
+        try:
+            raw = self._path.read_bytes()
+        except FileNotFoundError:
+            return {}
+        except OSError as err:
+            raise StateError(
+                f"{self._path} cannot be read ({err}); it is left as it is, the app stops"
+            ) from err
+        try:
+            stored = json.loads(raw)
+            wrong = damage(stored)
+        except ValueError as err:
+            wrong = f"no valid JSON: {err}"
+        if wrong is None:
+            return stored
+        broken = self._path.with_name(f"{self._path.name}.broken")
+        try:
+            os.replace(self._path, broken)
+        except OSError as err:
+            raise StateError(
+                f"{self._path} is damaged ({wrong}) and cannot be set aside ({err}); the app stops"
+            ) from err
+        LOGGER.warning(
+            "%s is damaged (%s); starting with an empty state, what is archived is read "
+            "from the bucket. The old file is kept as %s",
+            self._path,
+            wrong,
+            broken,
+        )
+        return {}
 
     def save(self) -> None:
         write_atomic(self._path, json.dumps(self.data, separators=(",", ":")).encode())

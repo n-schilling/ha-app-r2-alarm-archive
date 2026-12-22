@@ -229,6 +229,8 @@ mode: single
 - **Queue grows, R2 connection on, Free tier limit reached on**: the account is at 90 % of the free tier; see the attributes of *Free tier usage*.
 - **No entities**: no MQTT broker yet; the log says so once, and the app keeps asking the Supervisor for one.
 - **Objects in quarantine**: a queued object the app could not read (after a crash, or a body file that went missing) is never deleted: it goes to `quarantine` in the app's folder in `/addon_configs` (reachable with Samba or an editor app), *Archiving* turns off and names it. Look at the files and delete them; the problem goes with them.
+- **"state.json is damaged"** in the log: the app's own record of what it has done could not be used, e.g. after a failing disk. The app starts with an empty one and reads from the bucket what is archived already; changes of the panel while the app was stopped get no snapshot this time. The old file stays as `state.json.broken` in the app's data folder.
+- **"state.json cannot be read"** and the app stops: the file is there, but reading it failed, e.g. because of a disk error. The app leaves it as it is instead of replacing it; start the app again, and check the disk if the message stays.
 - **No snapshots**: `alarm_panel` empty, or the state is not in `snapshot_states`.
 - **No snapshot on request**: the event type must be exactly `r2_alarm_archive_snapshot`; the app must be running and connected to Home Assistant when the event is fired.
 - **"Index: … keys in the bucket are not the app's"**: after a new install the app read the bucket and found objects it did not write; they are left out of the index and the page.

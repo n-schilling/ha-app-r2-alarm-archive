@@ -12,7 +12,7 @@ from r2_archive.app import first_error, zone_of
 from r2_archive.cloudflare import CloudflareError, Usage, parse_usage
 from r2_archive.guard import LIMITS, Guard
 from r2_archive.ha import HAError
-from r2_archive.store import Queue, State
+from r2_archive.store import Queue, State, StateError
 
 MONTH = (2026, 10)
 
@@ -342,8 +342,126 @@ def test_state(tmp_path):
     state.save()
     loaded = State(tmp_path / "state.json")
     assert loaded.data["uploaded"] == {"2026-10-31": ["k"]} and loaded.data["log_cursor"] == 1.5
-    (tmp_path / "broken.json").write_text("{")
-    assert State(tmp_path / "broken.json").data["summaries"] == {}
+
+
+GOOD_STATE = {
+    "log_cursor": 1793441853.25,
+    "panel_cursor": "2026-10-31T10:17:33.250000+00:00",
+    "installed": "2026-10-30",
+    "time_zone": "Europe/Berlin",
+    "uploaded": {"2026-10-31": ["protokoll/a.json", "protokoll/b.json"]},
+    "summaries": {"2026-10-30": {"covered": ["protokoll/c.json"], "files": 2}},
+    "last_upload": "2026-10-31T10:17:34+00:00",
+    "last_summary": "2026-10-31T00:05:00.123456+00:00",
+    "storage_days": {"2026-10-31": [7_000_000, 0]},
+}
+# What the versions wrote: no storage_days before 0.4.0, no time_zone before 1.5.4
+SINCE_0_4 = {k: v for k, v in GOOD_STATE.items() if k != "time_zone"}
+SINCE_0_1 = {k: v for k, v in SINCE_0_4.items() if k != "storage_days"}
+FIRST_START = {
+    **dict.fromkeys(GOOD_STATE),
+    **{"uploaded": {}, "summaries": {}, "storage_days": {}},
+}
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [GOOD_STATE, SINCE_0_4, SINCE_0_1, FIRST_START, {}, {**GOOD_STATE, "later": [1]}],
+    ids=["now", "0.4.0", "0.1.0", "first start", "empty", "unknown field"],
+)
+def test_state_of_every_version_is_kept(tmp_path, caplog, stored):
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps(stored))
+    state = State(path)
+    assert {k: v for k, v in state.data.items() if k in stored} == stored
+    assert not caplog.records and [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_no_state_file_is_the_first_start(tmp_path, caplog):
+    assert State(tmp_path / "state.json").data["uploaded"] == {}
+    assert not caplog.records and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "content, wrong",
+    [
+        (b"", "no valid JSON"),
+        (b'{"uploaded": {"2026-10-31": ["pro', "no valid JSON"),
+        (b"\xff\x00\x80", "no valid JSON"),
+        (b"[]", "no JSON object"),
+        (b"null", "no JSON object"),
+        *(
+            (json.dumps({**GOOD_STATE, field: value}).encode(), f"wrong content in {field}")
+            for field, value in (
+                ("log_cursor", "yesterday"),
+                ("log_cursor", True),
+                ("log_cursor", 1e300),
+                ("log_cursor", float("nan")),
+                ("panel_cursor", 5),
+                ("panel_cursor", "2026-10-31T10:17:33"),
+                ("panel_cursor", "soon"),
+                ("installed", "31.10.2026"),
+                ("installed", []),
+                ("time_zone", 5),
+                ("uploaded", 5),
+                ("uploaded", None),
+                ("uploaded", {"2026-10-31": 5}),
+                ("uploaded", {"2026-10-31": ["a", 5]}),
+                ("uploaded", {"someday": ["a"]}),
+                ("summaries", []),
+                ("summaries", {"2026-10-31": 5}),
+                ("summaries", {"2026-10-31": {"files": 1}}),
+                ("summaries", {"2026-10-31": {"covered": [], "files": "1"}}),
+                ("summaries", {"2026-10-31": {"covered": 5, "files": 1}}),
+                ("last_upload", 1.5),
+                ("last_summary", "never"),
+                ("storage_days", {"2026-10-31": [1]}),
+                ("storage_days", {"2026-10-31": [1, "2"]}),
+                ("storage_days", 5),
+            )
+        ),
+    ],
+)
+def test_damaged_state_is_set_aside(tmp_path, caplog, content, wrong):
+    path = tmp_path / "state.json"
+    path.write_bytes(content)
+    state = State(path)
+    assert state.data == FIRST_START
+    assert not path.exists() and (tmp_path / "state.json.broken").read_bytes() == content
+    (record,) = caplog.records
+    assert record.levelname == "WARNING"
+    assert wrong in record.getMessage() and "state.json.broken" in record.getMessage()
+    # From here on as after a first start
+    state.uploaded("2026-10-31", "k")
+    state.save()
+    assert State(path).has("2026-10-31", "k") and len(caplog.records) == 1
+
+
+def test_unreadable_state_is_left_alone(tmp_path, monkeypatch):
+    """A disk error says nothing about the content: nothing may replace the file."""
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps(GOOD_STATE))
+
+    def fail(self, *args, **kwargs):
+        raise OSError(5, "Input/output error")
+
+    with monkeypatch.context() as broken_disk:
+        broken_disk.setattr(type(path), "open", fail)
+        broken_disk.setattr(type(path), "read_bytes", fail)
+        broken_disk.setattr(type(path), "read_text", fail)
+        with pytest.raises(StateError, match=r"cannot be read .*Input/output error"):
+            State(path)
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+    assert State(path).data == GOOD_STATE
+
+
+def test_damaged_state_that_cannot_be_set_aside(tmp_path):
+    path = tmp_path / "state.json"
+    path.write_text("[]")
+    (tmp_path / "state.json.broken").mkdir()  # nothing can be renamed onto it
+    with pytest.raises(StateError, match="cannot be set aside"):
+        State(path)
+    assert path.read_text() == "[]"
 
 
 def test_discovery():

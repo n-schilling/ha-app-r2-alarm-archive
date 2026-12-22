@@ -531,6 +531,20 @@ def test_main_without_token_exits(tmp_path, monkeypatch, caplog):
     assert "no SUPERVISOR_TOKEN" in caplog.records[-1].getMessage()
 
 
+def test_main_with_an_unreadable_state_exits(tmp_path, monkeypatch, caplog):
+    """The app ends with the reason, and the watchdog may start it again."""
+    cfg = make_config(tmp_path)
+    monkeypatch.setattr(cfg_module, "load", lambda: cfg)
+    monkeypatch.setattr(main_module, "DATA", tmp_path / "data")
+    monkeypatch.setattr(main_module, "PUBLIC", tmp_path / "public")
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "token")
+    (tmp_path / "data/state.json").mkdir(parents=True)  # there, but no file to read
+    with pytest.raises(SystemExit) as stop:
+        main_module.main()
+    assert stop.value.code == 1
+    assert "state.json cannot be read" in caplog.records[-1].getMessage()
+
+
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
 def test_main_stops_on_a_signal(tmp_path, monkeypatch, caplog, sig):
     caplog.set_level(logging.INFO, logger="r2_archive")

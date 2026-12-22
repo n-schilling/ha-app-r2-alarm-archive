@@ -2,6 +2,13 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.5] - 2026-12-22
+
+### Fixed
+
+- A damaged state file (`state.json` in the app's data folder, e.g. after a failing disk) no longer keeps the app from starting: the app writes a warning to its log, keeps the old file as `state.json.broken`, starts with an empty state and reads from the bucket what is archived already. Before, some damage ended the app at every start, some showed only later, and a file that was no valid JSON was replaced without a word
+- A state file that is there but cannot be read (e.g. a disk error) is no longer overwritten with an empty one: the app says so in its log and stops
+
 ## [1.5.4] - 2026-12-22
 
 ### Fixed
