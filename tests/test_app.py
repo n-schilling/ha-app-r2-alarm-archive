@@ -3,9 +3,9 @@ stream, uploads past the guard, snapshots live and rebuilt, summaries."""
 
 import asyncio
 import contextlib
+from datetime import UTC, datetime, timedelta
 import json
 import logging
-from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -32,7 +32,9 @@ NO_USAGE = Usage(0, 0, 0)
 def build(tmp_path, cfg=None, guard_usage=NO_USAGE, **extra):
     cfg = cfg or make_config(tmp_path, **extra)
     ha, r2, cf, clock = FakeHA(), FakeR2(), FakeCloudflare(), Clock()
-    archive = Archive(cfg, ha, r2, cf, Queue(tmp_path / "queue"), State(tmp_path / "state.json"), clock)
+    archive = Archive(
+        cfg, ha, r2, cf, Queue(tmp_path / "queue"), State(tmp_path / "state.json"), clock
+    )
     archive.tz = BERLIN
     archive._ready.set()
     archive._restored.set()
@@ -42,7 +44,9 @@ def build(tmp_path, cfg=None, guard_usage=NO_USAGE, **extra):
 
 
 def log_event(*entries):
-    return {"events": [{"entity_id": LOG, "name": "Alarm", "message": m, "when": w} for w, m in entries]}
+    return {
+        "events": [{"entity_id": LOG, "name": "Alarm", "message": m, "when": w} for w, m in entries]
+    }
 
 
 async def settle(condition, timeout=2.0):
@@ -85,7 +89,7 @@ async def test_log_is_queued_and_uploaded(tmp_path):
 
     # A restart resumes a second before the newest entry; entries seen again
     # are not queued a second time
-    again, ha2, r2b, _, _ = build(tmp_path)
+    again, ha2, _r2b, _, _ = build(tmp_path)
     async with running(again.follow_log()):
         await settle(lambda: ha2.log_start is not None)
         assert ha2.log_start == datetime.fromtimestamp(T2 - 1, UTC).isoformat()
@@ -95,8 +99,9 @@ async def test_log_is_queued_and_uploaded(tmp_path):
 
 
 async def test_existing_object_counts_as_uploaded(tmp_path):
-    archive, ha, r2, _, _ = build(tmp_path)
+    archive, _ha, r2, _, _ = build(tmp_path)
     from r2_archive import archive as a
+
     entry = a.log_entry(log_event((T1, "ALARM"))["events"][0], LOG)
     key, day, body = a.log_object(entry, BERLIN)
     r2.objects[key] = body
@@ -113,7 +118,7 @@ async def test_guard_holds_uploads_back(tmp_path):
     async with running(archive.upload_loop()):
         await asyncio.sleep(0.05)
         assert r2.objects == {} and len(archive.queue) == 1
-        assert archive.status()["free_tier_limit"] is None          # no figure, no known limit
+        assert archive.status()["free_tier_limit"] is None  # no figure, no known limit
         archive.guard.update(Usage(899_999, 0, 0), asyncio.get_running_loop().time(), (2026, 10))
         archive._wake.set()
         await asyncio.sleep(0.05)
@@ -139,18 +144,30 @@ async def test_r2_unreachable_keeps_the_queue(tmp_path):
 
 
 def panel_event(old, new, when, user="u1"):
-    return {"variables": {"trigger": {
-        "from_state": {"state": old},
-        "to_state": {"state": new, "last_changed": when.isoformat(), "attributes": {"changed_by": None},
-                     "context": {"user_id": user}}}}}
+    return {
+        "variables": {
+            "trigger": {
+                "from_state": {"state": old},
+                "to_state": {
+                    "state": new,
+                    "last_changed": when.isoformat(),
+                    "attributes": {"changed_by": None},
+                    "context": {"user_id": user},
+                },
+            }
+        }
+    }
 
 
 async def test_live_snapshot(tmp_path):
     archive, ha, r2, _, clock = build(tmp_path, cameras=["camera.front", "camera.back"])
     ha.state_list = [
         {"entity_id": PANEL, "state": "triggered", "attributes": {}, "last_changed": "t"},
-        {"entity_id": "binary_sensor.doors_and_windows", "state": "on",
-         "attributes": {"entity_id": ["binary_sensor.window_a", "binary_sensor.window_b"]}},
+        {
+            "entity_id": "binary_sensor.doors_and_windows",
+            "state": "on",
+            "attributes": {"entity_id": ["binary_sensor.window_a", "binary_sensor.window_b"]},
+        },
         {"entity_id": "binary_sensor.window_a", "state": "on", "attributes": {}},
         {"entity_id": "binary_sensor.window_b", "state": "off", "attributes": {}},
         {"entity_id": "light.unrelated", "state": "on", "attributes": {}},
@@ -163,10 +180,18 @@ async def test_live_snapshot(tmp_path):
         await ha.panel_events.put(panel_event("armed_night", "triggered", when))
         await settle(lambda: len(r2.objects) == 3)
     folder = "snapshots/2026/10/31/20261031T101733.000000Z_triggered/"
-    assert sorted(r2.objects) == [folder + "kamera_front.jpg", folder + "meta.json", folder + "zustand.json.gz"]
+    assert sorted(r2.objects) == [
+        folder + "kamera_front.jpg",
+        folder + "meta.json",
+        folder + "zustand.json.gz",
+    ]
     states = unzip(r2.objects[folder + "zustand.json.gz"])
     assert [s["entity_id"] for s in states["states"]] == [
-        PANEL, "binary_sensor.doors_and_windows", "binary_sensor.window_a", "binary_sensor.window_b"]
+        PANEL,
+        "binary_sensor.doors_and_windows",
+        "binary_sensor.window_a",
+        "binary_sensor.window_b",
+    ]
     meta = json.loads(r2.objects[folder + "meta.json"])
     assert meta["from"] == "armed_night" and meta["to"] == "triggered" and meta["user_id"] == "u1"
     assert meta["missing_cameras"] == ["camera.back"] and not meta["reconstructed"]
@@ -178,11 +203,15 @@ async def test_missed_snapshot_is_rebuilt(tmp_path):
     cursor = datetime(2026, 10, 30, 21, 0, tzinfo=UTC)
     archive.state.data["panel_cursor"] = cursor.isoformat()
     armed = datetime(2026, 10, 30, 21, 36, 48, tzinfo=UTC)
-    ha.state_list = [{"entity_id": PANEL, "state": "armed_night", "attributes": {}},
-                     {"entity_id": "binary_sensor.doors_and_windows", "state": "off", "attributes": {}}]
+    ha.state_list = [
+        {"entity_id": PANEL, "state": "armed_night", "attributes": {}},
+        {"entity_id": "binary_sensor.doors_and_windows", "state": "off", "attributes": {}},
+    ]
     ha.history_data = {
-        PANEL: [{"s": "disarmed", "lu": cursor.timestamp() - 100},
-                {"s": "armed_night", "a": {"previous_state": "disarmed"}, "lu": armed.timestamp()}],
+        PANEL: [
+            {"s": "disarmed", "lu": cursor.timestamp() - 100},
+            {"s": "armed_night", "a": {"previous_state": "disarmed"}, "lu": armed.timestamp()},
+        ],
         "binary_sensor.doors_and_windows": [{"s": "off", "a": {}, "lu": cursor.timestamp() - 500}],
     }
     async with running(archive.follow_panel(), archive.upload_loop()):
@@ -190,11 +219,17 @@ async def test_missed_snapshot_is_rebuilt(tmp_path):
     folder = "snapshots/2026/10/30/20261030T213648.000000Z_armed_night/"
     assert sorted(r2.objects) == [folder + "meta.json", folder + "zustand.json.gz"]
     meta = json.loads(r2.objects[folder + "meta.json"])
-    assert meta["reconstructed"] and meta["missing_cameras"] == ["camera.front"] and meta["from"] == "disarmed"
+    assert (
+        meta["reconstructed"]
+        and meta["missing_cameras"] == ["camera.front"]
+        and meta["from"] == "disarmed"
+    )
     states = unzip(r2.objects[folder + "zustand.json.gz"])
     # The fake answers every history call alike; the states come from its first record each
     assert states["reconstructed"]
-    assert {s["entity_id"]: s["state"] for s in states["states"]}["binary_sensor.doors_and_windows"] == "off"
+    assert {s["entity_id"]: s["state"] for s in states["states"]}[
+        "binary_sensor.doors_and_windows"
+    ] == "off"
     assert ha.history_calls[1][1] == armed.isoformat()
     assert archive.state.data["panel_cursor"] == armed.isoformat()
 
@@ -207,8 +242,12 @@ async def test_catch_up_starts_after_the_cursor(tmp_path):
     disarmed = datetime(2026, 10, 30, 21, 0, 0, 123456, tzinfo=UTC)
     archive.state.data["panel_cursor"] = disarmed.isoformat()
     restart = datetime(2026, 10, 31, 7, 12, 34, 567890, tzinfo=UTC)
-    ha.history_data = {PANEL: [{"s": "disarmed", "lu": disarmed.timestamp()},
-                               {"s": "disarmed", "a": {}, "lu": restart.timestamp()}]}
+    ha.history_data = {
+        PANEL: [
+            {"s": "disarmed", "lu": disarmed.timestamp()},
+            {"s": "disarmed", "a": {}, "lu": restart.timestamp()},
+        ]
+    }
     async with running(archive.follow_panel(), archive.upload_loop()):
         await settle(lambda: len(ha.history_calls) == 1)
         await asyncio.sleep(0.05)
@@ -225,7 +264,7 @@ async def test_daily_summary_and_supplement(tmp_path):
         await settle(lambda: len(r2.objects) == 2 and not len(archive.queue))
 
     # Before 00:05 of the next day only the day before gets its summary
-    clock.moment = datetime(2026, 10, 31, 23, 2, tzinfo=UTC)      # 00:02 in Berlin
+    clock.moment = datetime(2026, 10, 31, 23, 2, tzinfo=UTC)  # 00:02 in Berlin
     assert archive._summary_days(datetime(2026, 11, 1).date()) == ["2026-10-30", "2026-10-31"]
     assert await archive.summarize("2026-10-30")
     assert "(keine Einträge)" in r2.objects["zusammenfassung/2026/10/2026-10-30.txt"].decode()
@@ -239,7 +278,7 @@ async def test_daily_summary_and_supplement(tmp_path):
     # An entry for the 31st that arrives later goes into a supplement
     late = T2 + 3600
     archive._enqueue(*_log_args(late, "Nachgeholt"))
-    assert archive._summary_days(datetime(2026, 11, 1).date()) == []          # waits for the queue
+    assert archive._summary_days(datetime(2026, 11, 1).date()) == []  # waits for the queue
     async with running(archive.upload_loop()):
         await settle(lambda: not len(archive.queue))
     assert archive._summary_days(datetime(2026, 11, 1).date()) == ["2026-10-31"]
@@ -265,7 +304,7 @@ async def test_summary_waits_for_the_guard(tmp_path):
 
 async def test_rules_loop_only_logs(tmp_path, caplog):
     """The bucket's rules belong to the Cloudflare account: one INFO line, no problem."""
-    archive, _, _, cf, _ = build(tmp_path)
+    archive, _, _, _cf, _ = build(tmp_path)
     caplog.set_level(logging.INFO, logger="r2_archive")
     async with running(archive.rules_loop()):
         await settle(lambda: archive.rules_logged is not None)
@@ -278,6 +317,7 @@ async def test_rules_loop_only_logs(tmp_path, caplog):
 
 def _log_args(when, message):
     from r2_archive import archive as a
+
     entry = a.log_entry({"entity_id": LOG, "message": message, "when": when}, LOG)
     key, day, body = a.log_object(entry, BERLIN)
     return key, "log", day, body, "application/json"
@@ -289,7 +329,9 @@ async def test_health(tmp_path, monkeypatch):
     assert archive.health() == ["Home Assistant not connected"]
     archive.ha_connected = True
     status = archive.status()
-    assert status["archiving"] is True and json.loads(status["archiving/attributes"]) == {"problems": []}
+    assert status["archiving"] is True and json.loads(status["archiving/attributes"]) == {
+        "problems": []
+    }
 
     # A failing upload shows at once, and clears with the next success
     r2.fail = R2Error("PUT x: HTTP 403 AccessDenied", 403, "AccessDenied")
@@ -341,18 +383,24 @@ async def test_usage_poll_at_the_month_change(tmp_path):
 
 async def test_pictures_only_for_camera_states(tmp_path):
     archive, ha, r2, _, clock = build(tmp_path, camera_states=["triggered"])
-    ha.state_list = [{"entity_id": PANEL, "state": "disarmed", "attributes": {}, "last_changed": "t"}]
+    ha.state_list = [
+        {"entity_id": PANEL, "state": "disarmed", "attributes": {}, "last_changed": "t"}
+    ]
     when = datetime(2026, 10, 31, 10, 17, 33, tzinfo=UTC)
     clock.moment = when - timedelta(minutes=10)
     async with running(archive.follow_panel(), archive.upload_loop()):
         await settle(lambda: archive.state.data["panel_cursor"] is not None)
         await ha.panel_events.put(panel_event("triggered", "disarmed", when))
-        await ha.panel_events.put(panel_event("armed_night", "triggered", when - timedelta(seconds=30)))
+        await ha.panel_events.put(
+            panel_event("armed_night", "triggered", when - timedelta(seconds=30))
+        )
         await settle(lambda: len(r2.objects) == 5)
     disarmed = "snapshots/2026/10/31/20261031T101733.000000Z_disarmed/"
     triggered = "snapshots/2026/10/31/20261031T101703.000000Z_triggered/"
-    assert sorted(k for k in r2.objects if k.startswith(disarmed)) == [disarmed + "meta.json",
-                                                                      disarmed + "zustand.json.gz"]
+    assert sorted(k for k in r2.objects if k.startswith(disarmed)) == [
+        disarmed + "meta.json",
+        disarmed + "zustand.json.gz",
+    ]
     meta = json.loads(r2.objects[disarmed + "meta.json"])
     assert meta["cameras"] == {} and meta["missing_cameras"] == []
     assert triggered + "kamera_front.jpg" in r2.objects
@@ -417,8 +465,9 @@ async def test_restart_of_home_assistant(tmp_path, monkeypatch, caplog):
 
     async def sleep(seconds):
         if not script:
-            raise Stop      # the loop went on after the fault: the end of the test
+            raise Stop  # the loop went on after the fault: the end of the test
         clock.moment += timedelta(seconds=seconds)
+
     ha.connect, ha.config, ha.wait_closed, ha.close = connect, config, wait_closed, close
     archive.follow_log = follow_log
     monkeypatch.setattr(app_module.asyncio, "sleep", sleep)
@@ -428,13 +477,21 @@ async def test_restart_of_home_assistant(tmp_path, monkeypatch, caplog):
     lines = [(r.levelname, r.getMessage()) for r in caplog.records]
     assert lines == [
         ("INFO", "Connected to Home Assistant, time zone Europe/Berlin"),
-        ("INFO", "Home Assistant closed the connection (restart or stop); "
-                 "connecting again when it is back"),
+        (
+            "INFO",
+            "Home Assistant closed the connection (restart or stop); "
+            "connecting again when it is back",
+        ),
         ("INFO", "Connected to Home Assistant again after 1 min 20 s, time zone Europe/Berlin"),
-        ("INFO", "Home Assistant closed the connection (restart or stop); "
-                 "connecting again when it is back"),
-        ("WARNING", "Home Assistant still away after 16 min 20 s: "
-                    "is not running (Supervisor answers 502)"),
+        (
+            "INFO",
+            "Home Assistant closed the connection (restart or stop); "
+            "connecting again when it is back",
+        ),
+        (
+            "WARNING",
+            "Home Assistant still away after 16 min 20 s: is not running (Supervisor answers 502)",
+        ),
         ("WARNING", "Home Assistant: login refused; connecting again in 300 s"),
         ("INFO", "Connected to Home Assistant again after 26 min 20 s, time zone Europe/Berlin"),
         ("ERROR", "Following Home Assistant failed; connecting again"),
@@ -445,7 +502,7 @@ async def test_picture_series(tmp_path, monkeypatch):
     """The pictures of a series keep their pace from the first one, however
     long taking a picture lasts. On a clock of the test's own: the loop's
     real time moves on slow machines and made the pace drift by milliseconds."""
-    archive, ha, r2, _, clock = build(tmp_path, camera_pictures=3, camera_interval=1)
+    archive, ha, _r2, _, _clock = build(tmp_path, camera_pictures=3, camera_interval=1)
     real_loop = asyncio.get_running_loop()
     now = [1000.0]
     sleeps = []
@@ -460,25 +517,41 @@ async def test_picture_series(tmp_path, monkeypatch):
     async def sleep(seconds):
         sleeps.append(round(seconds, 6))
         now[0] += seconds
+
     original = ha.camera
 
     async def camera(entity_id):
-        now[0] += 0.3                   # each picture takes 0.3 s
+        now[0] += 0.3  # each picture takes 0.3 s
         return await original(entity_id)
+
     ha.camera = camera
     monkeypatch.setattr(app_module.asyncio, "sleep", sleep)
     monkeypatch.setattr(app_module.asyncio, "get_running_loop", Loop)
-    ha.state_list = [{"entity_id": PANEL, "state": "triggered", "attributes": {}, "last_changed": "t"}]
+    ha.state_list = [
+        {"entity_id": PANEL, "state": "triggered", "attributes": {}, "last_changed": "t"}
+    ]
     when = datetime(2026, 10, 31, 10, 17, 33, tzinfo=UTC)
     await archive.snapshot(when, "armed_night", "triggered", {}, None, reconstructed=False)
     await asyncio.gather(*archive._series)
     folder = "snapshots/2026/10/31/20261031T101733.000000Z_triggered/"
     keys = sorted(i.key for i in archive.queue.items())
-    assert keys == [folder + n for n in ("kamera_front.jpg", "kamera_front_2.jpg", "kamera_front_3.jpg",
-                                         "meta.json", "zustand.json.gz")]
-    meta = json.loads(archive.queue.body(next(i for i in archive.queue.items() if i.key.endswith("meta.json"))))
+    assert keys == [
+        folder + n
+        for n in (
+            "kamera_front.jpg",
+            "kamera_front_2.jpg",
+            "kamera_front_3.jpg",
+            "meta.json",
+            "zustand.json.gz",
+        )
+    ]
+    meta = json.loads(
+        archive.queue.body(next(i for i in archive.queue.items() if i.key.endswith("meta.json")))
+    )
     assert meta["cameras"] == {"camera.front": "kamera_front.jpg"}
-    assert meta["series"] == {"camera.front": ["kamera_front.jpg", "kamera_front_2.jpg", "kamera_front_3.jpg"]}
+    assert meta["series"] == {
+        "camera.front": ["kamera_front.jpg", "kamera_front_2.jpg", "kamera_front_3.jpg"]
+    }
     # 1 s after the first and 2 s after it: the first wait is a full second,
     # the second one shorter by the 0.3 s the second picture took
     assert sleeps == [1.0, 0.7]
@@ -488,10 +561,15 @@ async def test_index_is_read_from_r2_when_empty(tmp_path):
     archive, _, r2, _, _ = build(tmp_path)
     archive._restored.clear()
     folder = "snapshots/2026/10/30/20261030T200000.000000Z_triggered/"
-    r2.objects.update({"protokoll/2026/10/30/20261030T190000.000000Z_0123abcd.json": b"a",
-                       "protokoll/2026/10/31/20261031T070000.000000Z_4567cdef.json": b"b",
-                       folder + "meta.json": b"{}", "zusammenfassung/2026/10/2026-10-30.txt": b"s",
-                       "zusammenfassung/2026/10/2026-10-30-nachtrag-1.txt": b"s"})
+    r2.objects.update(
+        {
+            "protokoll/2026/10/30/20261030T190000.000000Z_0123abcd.json": b"a",
+            "protokoll/2026/10/31/20261031T070000.000000Z_4567cdef.json": b"b",
+            folder + "meta.json": b"{}",
+            "zusammenfassung/2026/10/2026-10-30.txt": b"s",
+            "zusammenfassung/2026/10/2026-10-30-nachtrag-1.txt": b"s",
+        }
+    )
     await archive.restore_index()
     assert archive._restored.is_set()
     data = archive.state.data
@@ -540,7 +618,10 @@ async def test_token_expiry(tmp_path):
     await settle(lambda: archive.token_checked)
     task.cancel()
     assert archive.status()["token_expiring"] is False
-    assert json.loads(archive.status()["token_expiring/attributes"])["expires_on"] == cf.expiry.isoformat()
+    assert (
+        json.loads(archive.status()["token_expiring/attributes"])["expires_on"]
+        == cf.expiry.isoformat()
+    )
     clock.moment += timedelta(days=7)
     assert archive.status()["token_expiring"] is True
     archive.token_expiry = None
@@ -555,6 +636,7 @@ async def test_connection_check(tmp_path, monkeypatch):
         sleeps.append(seconds)
         if len(sleeps) >= 3:
             raise asyncio.CancelledError
+
     monkeypatch.setattr(app_module.asyncio, "sleep", sleep)
     assert archive.r2_connected is None
     with contextlib.suppress(asyncio.CancelledError):
@@ -582,19 +664,30 @@ async def test_connection_check(tmp_path, monkeypatch):
 
 def request_event(when, reason=None, user=None):
     data = {} if reason is None else {"reason": reason}
-    return {"event_type": "r2_alarm_archive_snapshot", "data": data, "origin": "LOCAL",
-            "time_fired": when.isoformat(), "context": {"id": "c1", "user_id": user}}
+    return {
+        "event_type": "r2_alarm_archive_snapshot",
+        "data": data,
+        "origin": "LOCAL",
+        "time_fired": when.isoformat(),
+        "context": {"id": "c1", "user_id": user},
+    }
 
 
 async def test_snapshot_on_request(tmp_path, monkeypatch):
     # The panel is disarmed and pictures only come with triggered; a request
     # takes them anyway, as a series
-    archive, ha, r2, _, clock = build(tmp_path, camera_states=["triggered"], camera_pictures=2,
-                                      camera_interval=1)
+    archive, ha, r2, _, _clock = build(
+        tmp_path, camera_states=["triggered"], camera_pictures=2, camera_interval=1
+    )
     real_sleep = asyncio.sleep
     monkeypatch.setattr(app_module.asyncio, "sleep", lambda seconds: real_sleep(min(seconds, 0.01)))
     ha.state_list = [
-        {"entity_id": PANEL, "state": "disarmed", "attributes": {"changed_by": "Kim"}, "last_changed": "t"},
+        {
+            "entity_id": PANEL,
+            "state": "disarmed",
+            "attributes": {"changed_by": "Kim"},
+            "last_changed": "t",
+        },
         {"entity_id": "binary_sensor.doors_and_windows", "state": "on", "attributes": {}},
         {"entity_id": "light.unrelated", "state": "on", "attributes": {}},
     ]
@@ -603,11 +696,19 @@ async def test_snapshot_on_request(tmp_path, monkeypatch):
         await ha.request_events.put(request_event(when, "  Guest opened\n the study  ", user="u7"))
         await settle(lambda: len(r2.objects) == 4)
     folder = "snapshots/2026/10/31/20261031T101733.250000Z_request/"
-    assert sorted(r2.objects) == [folder + n for n in ("kamera_front.jpg", "kamera_front_2.jpg",
-                                                       "meta.json", "zustand.json.gz")]
+    assert sorted(r2.objects) == [
+        folder + n
+        for n in ("kamera_front.jpg", "kamera_front_2.jpg", "meta.json", "zustand.json.gz")
+    ]
     meta = json.loads(r2.objects[folder + "meta.json"])
-    assert meta["from"] == "disarmed" and meta["to"] == "request" and meta["reason"] == "Guest opened the study"
-    assert meta["time"] == when.isoformat() and meta["user_id"] == "u7" and not meta["reconstructed"]
+    assert (
+        meta["from"] == "disarmed"
+        and meta["to"] == "request"
+        and meta["reason"] == "Guest opened the study"
+    )
+    assert (
+        meta["time"] == when.isoformat() and meta["user_id"] == "u7" and not meta["reconstructed"]
+    )
     assert meta["attributes"] == {"changed_by": "Kim"} and meta["panel"] == PANEL
     assert meta["series"] == {"camera.front": ["kamera_front.jpg", "kamera_front_2.jpg"]}
     states = unzip(r2.objects[folder + "zustand.json.gz"])
@@ -617,10 +718,13 @@ async def test_snapshot_on_request(tmp_path, monkeypatch):
 
 
 async def test_snapshot_on_request_without_panel(tmp_path):
-    archive, ha, r2, _, _ = build(tmp_path, alarm_panel="", camera_pictures=1,
-                                  snapshot_entities=["binary_sensor.study_door"])
-    ha.state_list = [{"entity_id": "binary_sensor.study_door", "state": "on", "attributes": {}},
-                     {"entity_id": "light.unrelated", "state": "on", "attributes": {}}]
+    archive, ha, r2, _, _ = build(
+        tmp_path, alarm_panel="", camera_pictures=1, snapshot_entities=["binary_sensor.study_door"]
+    )
+    ha.state_list = [
+        {"entity_id": "binary_sensor.study_door", "state": "on", "attributes": {}},
+        {"entity_id": "light.unrelated", "state": "on", "attributes": {}},
+    ]
     when = datetime(2026, 10, 31, 10, 17, 33, tzinfo=UTC)
     async with running(archive.follow_requests(), archive.upload_loop()):
         await ha.request_events.put(request_event(when, "x" * 500))
@@ -631,31 +735,49 @@ async def test_snapshot_on_request_without_panel(tmp_path):
     assert meta["from"] is None and meta["panel"] is None and meta["reason"] == "x" * 200
     assert meta["cameras"] == {"camera.front": "kamera_front.jpg"}
     assert [s["entity_id"] for s in unzip(r2.objects[first + "zustand.json.gz"])["states"]] == [
-        "binary_sensor.study_door"]
-    second = json.loads(r2.objects["snapshots/2026/10/31/20261031T101833.000000Z_request/meta.json"])
+        "binary_sensor.study_door"
+    ]
+    second = json.loads(
+        r2.objects["snapshots/2026/10/31/20261031T101833.000000Z_request/meta.json"]
+    )
     assert second["reason"] is None
 
 
 async def test_requests_at_the_same_moment_are_both_kept(tmp_path):
-    archive, ha, r2, _, _ = build(tmp_path, camera_pictures=1)
-    ha.state_list = [{"entity_id": PANEL, "state": "armed_home", "attributes": {}, "last_changed": "t"}]
+    archive, ha, _r2, _, _ = build(tmp_path, camera_pictures=1)
+    ha.state_list = [
+        {"entity_id": PANEL, "state": "armed_home", "attributes": {}, "last_changed": "t"}
+    ]
     when = datetime(2026, 10, 31, 10, 17, 33, tzinfo=UTC)
     async with running(archive.follow_requests()):
-        for reason in ("Guest opened the study", "Guest opened the cellar", "Guest opened the attic"):
+        for reason in (
+            "Guest opened the study",
+            "Guest opened the cellar",
+            "Guest opened the attic",
+        ):
             await ha.request_events.put(request_event(when, reason))
         await settle(lambda: len(archive.queue) == 9)
-    metas = sorted((i.key, json.loads(archive.queue.body(i))) for i in archive.queue.items()
-                   if i.key.endswith("meta.json"))
+    metas = sorted(
+        (i.key, json.loads(archive.queue.body(i)))
+        for i in archive.queue.items()
+        if i.key.endswith("meta.json")
+    )
     assert [k.rsplit("/", 2)[1] for k, _ in metas] == [
-        "20261031T101733.000000Z_request", "20261031T101733.000001Z_request", "20261031T101733.000002Z_request"]
+        "20261031T101733.000000Z_request",
+        "20261031T101733.000001Z_request",
+        "20261031T101733.000002Z_request",
+    ]
     assert [m["reason"] for _, m in metas] == [
-        "Guest opened the study", "Guest opened the cellar", "Guest opened the attic"]
+        "Guest opened the study",
+        "Guest opened the cellar",
+        "Guest opened the attic",
+    ]
     # The meta file keeps the moment the event was fired
     assert {m["time"] for _, m in metas} == {when.isoformat()}
 
 
 async def test_ha_loop_follows_requests_without_panel(tmp_path):
-    archive, ha, r2, _, _ = build(tmp_path, alarm_panel="", camera_pictures=1)
+    archive, ha, _r2, _, _ = build(tmp_path, alarm_panel="", camera_pictures=1)
 
     async def connect():
         pass
@@ -690,7 +812,9 @@ async def test_index_takes_only_the_apps_keys(tmp_path, caplog):
     good = "snapshots/2026/10/30/20261030T200000.000000Z_triggered/meta.json"
     evil = 'snapshots/2026/10/30/20261030T200000.000000Z_x"><svg onload=alert(1)>/meta.json'
     slip = "snapshots/2026/10/30/../../../../x.plist"
-    r2.objects.update({good: b"{}", evil: b"{}", slip: b"x", "zusammenfassung/2026/10/notes.txt": b"x"})
+    r2.objects.update(
+        {good: b"{}", evil: b"{}", slip: b"x", "zusammenfassung/2026/10/notes.txt": b"x"}
+    )
     await archive.restore_index()
     assert archive.state.data["uploaded"] == {"2026-10-30": [good]}
     assert "3 keys in the bucket are not the app's" in caplog.text
@@ -704,6 +828,7 @@ async def test_refused_key_is_a_problem_without_uploads(tmp_path, monkeypatch):
 
     async def once(seconds):
         raise asyncio.CancelledError
+
     monkeypatch.setattr(app_module.asyncio, "sleep", once)
     r2.fail = R2Error("HEAD: HTTP 403 AccessDenied", 403, "AccessDenied")
     with contextlib.suppress(asyncio.CancelledError):
@@ -734,9 +859,13 @@ async def test_uploads_save_the_state_once_per_batch(tmp_path, monkeypatch):
     archive, _, r2, _, _ = build(tmp_path)
     saves = []
     original = archive.state.save
-    monkeypatch.setattr(archive.state, "save", lambda: (saves.append(len(archive.queue)), original()))
+    monkeypatch.setattr(
+        archive.state, "save", lambda: (saves.append(len(archive.queue)), original())
+    )
     for n in range(20):
-        archive._enqueue(f"protokoll/2026/10/31/{n:02d}.json", "log", "2026-10-31", b"x", "application/json")
+        archive._enqueue(
+            f"protokoll/2026/10/31/{n:02d}.json", "log", "2026-10-31", b"x", "application/json"
+        )
     async with running(archive.upload_loop()):
         await settle(lambda: not len(archive.queue))
     assert len(r2.objects) == 20 and saves == [20]
@@ -755,13 +884,32 @@ async def test_snapshot_pictures_at_once_and_without_tokens(tmp_path):
         started.append(entity_id)
         await release.wait()
         return await original(entity_id)
+
     ha.camera = slow
-    ha.state_list = [{"entity_id": PANEL, "state": "triggered", "last_changed": "t",
-                      "attributes": {"friendly_name": "Home", "access_token": "a", "entity_picture": "/x?token=t"}}]
+    ha.state_list = [
+        {
+            "entity_id": PANEL,
+            "state": "triggered",
+            "last_changed": "t",
+            "attributes": {
+                "friendly_name": "Home",
+                "access_token": "a",
+                "entity_picture": "/x?token=t",
+            },
+        }
+    ]
     when = datetime(2026, 10, 31, 10, 17, 33, tzinfo=UTC)
-    snapshot = asyncio.create_task(archive.snapshot(
-        when, "armed_night", "triggered", {"access_token": "a", "code_format": None}, None, reconstructed=False))
-    await settle(lambda: len(started) == 2)        # both cameras asked before either answered
+    snapshot = asyncio.create_task(
+        archive.snapshot(
+            when,
+            "armed_night",
+            "triggered",
+            {"access_token": "a", "code_format": None},
+            None,
+            reconstructed=False,
+        )
+    )
+    await settle(lambda: len(started) == 2)  # both cameras asked before either answered
     release.set()
     await snapshot
     folder = "snapshots/2026/10/31/20261031T101733.000000Z_triggered/"

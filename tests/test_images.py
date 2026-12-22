@@ -5,10 +5,10 @@ scripts/check.sh); inside the image, without the repository, it is skipped.
 Shared: unchanged in every app.
 """
 
+from pathlib import Path
 import re
 import struct
 import unittest
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKIPPED_DIRS = {".git", "__pycache__", ".pytest_cache", ".ruff_cache", "node_modules"}

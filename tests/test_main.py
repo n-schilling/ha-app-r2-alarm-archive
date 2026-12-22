@@ -17,9 +17,7 @@ import aiomqtt
 import pytest
 
 from conftest import make_config
-from r2_archive import __main__ as main_module
-from r2_archive import config as cfg_module
-from r2_archive import discovery as d
+from r2_archive import __main__ as main_module, config as cfg_module, discovery as d
 
 CTX = d.Context(prefix="homeassistant", version="1.2.3", config_url=None)
 # The real ones: the tests below put stand-ins in their place
@@ -34,6 +32,7 @@ def no_waiting(monkeypatch):
     async def sleep(seconds):
         sleeps.append(seconds)
         await REAL_SLEEP(0)
+
     monkeypatch.setattr(main_module, "BACKOFF", (5, 15, 60, 300))
     monkeypatch.setattr(main_module.asyncio, "sleep", sleep)
     return sleeps
@@ -55,8 +54,8 @@ class Broker:
         self.connects: list[dict] = []
         self.retained: dict[str, str] = {}
         self.published: list[tuple[str, str]] = []
-        self.drop = asyncio.Event()      # set: the session's next publish fails
-        self.down = False                # publishing fails until a new session
+        self.drop = asyncio.Event()  # set: the session's next publish fails
+        self.down = False  # publishing fails until a new session
 
     def client(self, host, port, **kwargs):
         return Session(self, host, port, kwargs)
@@ -115,12 +114,16 @@ def broker(monkeypatch):
 
 def session_starts(broker):
     """The index of each session's first publish: the discovery of the device."""
-    return [i for i, (topic, _) in enumerate(broker.published) if topic == d.device_topic("homeassistant")]
+    return [
+        i
+        for i, (topic, _) in enumerate(broker.published)
+        if topic == d.device_topic("homeassistant")
+    ]
 
 
 # --- Payloads --------------------------------------------------------------------
 def test_payloads_as_home_assistant_reads_them():
-    assert main_module.payload(None) == "None"       # unknown
+    assert main_module.payload(None) == "None"  # unknown
     assert main_module.payload(True) == "ON"
     assert main_module.payload(False) == "OFF"
     assert main_module.payload(0) == "0"
@@ -129,30 +132,41 @@ def test_payloads_as_home_assistant_reads_them():
 
 # --- The broker -------------------------------------------------------------------
 async def test_broker_from_the_options_asks_no_supervisor(tmp_path):
-    cfg = make_config(tmp_path, mqtt_host="mqtt.lan", mqtt_port=8883, mqtt_username="u", mqtt_password="p")
+    cfg = make_config(
+        tmp_path, mqtt_host="mqtt.lan", mqtt_port=8883, mqtt_username="u", mqtt_password="p"
+    )
 
     def lookup():
         raise AssertionError("the Supervisor was asked")
-    assert await main_module.find_broker(cfg, lookup) == {"host": "mqtt.lan", "port": 8883,
-                                                          "username": "u", "password": "p"}
+
+    assert await main_module.find_broker(cfg, lookup) == {
+        "host": "mqtt.lan",
+        "port": 8883,
+        "username": "u",
+        "password": "p",
+    }
 
 
 async def test_broker_is_asked_for_until_the_supervisor_knows_one(tmp_path, caplog, no_waiting):
     cfg = make_config(tmp_path, mqtt_host="")
     answers = [cfg_module.BrokerUnavailable("no MQTT broker available")] * 5 + [
-        {"host": "core-mosquitto", "port": 1883, "username": "addons", "password": "x"}]
+        {"host": "core-mosquitto", "port": 1883, "username": "addons", "password": "x"}
+    ]
 
     def lookup():
         answer = answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
         return answer
+
     broker = await main_module.find_broker(cfg, lookup)
     assert broker["host"] == "core-mosquitto"
     assert no_waiting == [5, 15, 60, 300, 300]
     # One warning, not one per attempt
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert warnings == ["no MQTT broker available; archiving goes on, the status entities wait for a broker"]
+    assert warnings == [
+        "no MQTT broker available; archiving goes on, the status entities wait for a broker"
+    ]
 
 
 class SupervisorAnswer(io.BytesIO):
@@ -168,34 +182,69 @@ def test_supervisor_broker(monkeypatch):
 
     def urlopen(req, timeout):
         asked.append((req.full_url, req.get_header("Authorization"), timeout))
-        return SupervisorAnswer(json.dumps({"result": "ok", "data": {
-            "host": "core-mosquitto", "port": 1883, "ssl": False, "protocol": "3.1.1",
-            "username": "addons", "password": "secret"}}).encode())
+        return SupervisorAnswer(
+            json.dumps(
+                {
+                    "result": "ok",
+                    "data": {
+                        "host": "core-mosquitto",
+                        "port": 1883,
+                        "ssl": False,
+                        "protocol": "3.1.1",
+                        "username": "addons",
+                        "password": "secret",
+                    },
+                }
+            ).encode()
+        )
+
     monkeypatch.setenv("SUPERVISOR_TOKEN", "tok")
     monkeypatch.setattr(cfg_module.urllib.request, "urlopen", urlopen)
-    assert cfg_module.supervisor_mqtt() == {"host": "core-mosquitto", "port": 1883,
-                                            "username": "addons", "password": "secret"}
+    assert cfg_module.supervisor_mqtt() == {
+        "host": "core-mosquitto",
+        "port": 1883,
+        "username": "addons",
+        "password": "secret",
+    }
     assert asked == [("http://supervisor/services/mqtt", "Bearer tok", 10)]
 
 
 def test_supervisor_broker_without_login_and_port(monkeypatch):
     monkeypatch.setenv("SUPERVISOR_TOKEN", "tok")
-    monkeypatch.setattr(cfg_module.urllib.request, "urlopen", lambda req, timeout: SupervisorAnswer(
-        json.dumps({"data": {"host": "broker", "port": None, "username": "", "password": ""}}).encode()))
-    assert cfg_module.supervisor_mqtt() == {"host": "broker", "port": 1883, "username": None, "password": None}
+    monkeypatch.setattr(
+        cfg_module.urllib.request,
+        "urlopen",
+        lambda req, timeout: SupervisorAnswer(
+            json.dumps(
+                {"data": {"host": "broker", "port": None, "username": "", "password": ""}}
+            ).encode()
+        ),
+    )
+    assert cfg_module.supervisor_mqtt() == {
+        "host": "broker",
+        "port": 1883,
+        "username": None,
+        "password": None,
+    }
 
 
-@pytest.mark.parametrize("answer", [
-    urllib.error.HTTPError("http://supervisor/services/mqtt", 400, "service not available", {}, None),
-    urllib.error.URLError("Name or service not known"),
-    b"<html>not json</html>",
-    b'{"result": "error"}',
-])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        urllib.error.HTTPError(
+            "http://supervisor/services/mqtt", 400, "service not available", {}, None
+        ),
+        urllib.error.URLError("Name or service not known"),
+        b"<html>not json</html>",
+        b'{"result": "error"}',
+    ],
+)
 def test_supervisor_without_broker(monkeypatch, answer):
     def urlopen(req, timeout):
         if isinstance(answer, Exception):
             raise answer
         return SupervisorAnswer(answer)
+
     monkeypatch.setenv("SUPERVISOR_TOKEN", "tok")
     monkeypatch.setattr(cfg_module.urllib.request, "urlopen", urlopen)
     with pytest.raises(cfg_module.BrokerUnavailable, match="install the Mosquitto broker app"):
@@ -207,6 +256,7 @@ def test_no_supervisor_to_ask(monkeypatch):
 
     def urlopen(req, timeout):
         raise AssertionError("asked without a token")
+
     monkeypatch.setattr(cfg_module.urllib.request, "urlopen", urlopen)
     with pytest.raises(cfg_module.BrokerUnavailable, match="no Supervisor"):
         cfg_module.supervisor_mqtt()
@@ -226,22 +276,32 @@ async def mqtt_running(cfg, status):
 
 async def test_connect_discovery_and_status(tmp_path, broker):
     cfg = make_config(tmp_path, mqtt_host="mqtt.lan", mqtt_username="u", mqtt_password="p")
-    broker.retained[d.topic("bucket_rules")] = "OFF"       # of a removed entity
+    broker.retained[d.topic("bucket_rules")] = "OFF"  # of a removed entity
     status = Status()
     async with mqtt_running(cfg, status):
         await settle(lambda: d.topic("queue") in broker.retained)
         connect = broker.connects[0]
-        assert (connect["host"], connect["port"], connect["username"], connect["password"]) == \
-            ("mqtt.lan", 1883, "u", "p")
+        assert (connect["host"], connect["port"], connect["username"], connect["password"]) == (
+            "mqtt.lan",
+            1883,
+            "u",
+            "p",
+        )
         assert connect["identifier"] == "abc123_r2_alarm_archive-archive"
         will = connect["will"]
-        assert (will.topic, will.payload, will.qos, will.retain) == (d.AVAILABILITY, "offline", 1, True)
+        assert (will.topic, will.payload, will.qos, will.retain) == (
+            d.AVAILABILITY,
+            "offline",
+            1,
+            True,
+        )
         # The device first, then online, then the removed entities emptied
         assert broker.published[:4] == [
             (d.device_topic("homeassistant"), json.dumps(d.device_payload(CTX))),
             (d.AVAILABILITY, "online"),
             (d.topic("bucket_rules"), ""),
-            (d.topic("bucket_rules/attributes"), "")]
+            (d.topic("bucket_rules/attributes"), ""),
+        ]
         assert broker.retained[d.topic("archiving")] == "ON"
         assert broker.retained[d.topic("last_upload")] == "None"
 
@@ -263,6 +323,7 @@ async def test_values_are_sent_again_every_minute(tmp_path, broker, monkeypatch)
     def short_timeout(seconds):
         timeouts.append(seconds)
         return REAL_TIMEOUT(0.01)
+
     monkeypatch.setattr(main_module.asyncio, "timeout", short_timeout)
     status = Status()
     reads = []
@@ -285,7 +346,9 @@ async def test_broker_not_there_then_backoff(tmp_path, broker, no_waiting, caplo
     assert warnings == [f"MQTT: Connection refused; connecting again in {s} s" for s in (5, 15, 60)]
 
 
-async def test_lost_connection_reconnects_with_discovery_and_all_values(tmp_path, broker, no_waiting):
+async def test_lost_connection_reconnects_with_discovery_and_all_values(
+    tmp_path, broker, no_waiting
+):
     status = Status()
     async with mqtt_running(make_config(tmp_path), status):
         await settle(lambda: d.topic("queue") in broker.retained)
@@ -294,11 +357,13 @@ async def test_lost_connection_reconnects_with_discovery_and_all_values(tmp_path
         broker.refuse = 1
         broker.drop.set()
         status.set(queue=1)
-        await settle(lambda: len(session_starts(broker)) == 2 and d.topic("last_upload") in broker.retained)
+        await settle(
+            lambda: len(session_starts(broker)) == 2 and d.topic("last_upload") in broker.retained
+        )
     assert len(broker.connects) == 3
     # The backoff starts over after a good connection: first failure 5 s, then 15 s
     assert no_waiting[:2] == [5, 15]
-    second = broker.published[session_starts(broker)[1]:]
+    second = broker.published[session_starts(broker)[1] :]
     assert second[1] == (d.AVAILABILITY, "online")
     # Everything again on the new connection, the value that changed meanwhile included
     sent = dict(second)
@@ -364,7 +429,9 @@ class Recorder:
                     if len(recorder.started) == 10:
                         recorder.all_running.set()
                     await asyncio.Event().wait()
+
                 return loop
+
         return Part
 
 
@@ -384,6 +451,7 @@ async def test_run_starts_every_part(tmp_path, monkeypatch, token):
         mqtt.append((ctx, slug))
         rec.started.append("mqtt_loop")
         await asyncio.Event().wait()
+
     monkeypatch.setattr(main_module, "mqtt_loop", mqtt_loop)
     cfg = make_config(tmp_path, api_token=token, free_tier_guard=bool(token))
     task = asyncio.create_task(main_module.run(cfg))
@@ -391,9 +459,20 @@ async def test_run_starts_every_part(tmp_path, monkeypatch, token):
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert sorted(rec.started) == sorted([
-        "mqtt_loop", "Archive.restore_index", "Archive.ha_loop", "Archive.upload_loop", "Archive.check_loop",
-        "Archive.usage_loop", "Archive.rules_loop", "Archive.token_loop", "Archive.summary_loop", "Web.run"])
+    assert sorted(rec.started) == sorted(
+        [
+            "mqtt_loop",
+            "Archive.restore_index",
+            "Archive.ha_loop",
+            "Archive.upload_loop",
+            "Archive.check_loop",
+            "Archive.usage_loop",
+            "Archive.rules_loop",
+            "Archive.token_loop",
+            "Archive.summary_loop",
+            "Web.run",
+        ]
+    )
     assert rec.made["HA"][0][1] == "sup"
     assert rec.made["Queue"][0] == (tmp_path / "data/queue", tmp_path / "config/quarantine")
     assert rec.made["State"][0] == (tmp_path / "data/state.json",)
@@ -419,6 +498,7 @@ async def test_run_outside_the_supervisor_uses_the_default_slug(tmp_path, monkey
         mqtt.append((ctx, slug))
         rec.started.append("mqtt_loop")
         await asyncio.Event().wait()
+
     monkeypatch.setattr(main_module, "mqtt_loop", mqtt_loop)
     task = asyncio.create_task(main_module.run(make_config(tmp_path)))
     await settle(rec.all_running.is_set)
@@ -433,6 +513,7 @@ async def test_run_outside_the_supervisor_uses_the_default_slug(tmp_path, monkey
 def test_main_without_options_exits(monkeypatch, caplog):
     def load():
         raise cfg_module.ConfigError("/data/options.json not readable: gone")
+
     monkeypatch.setattr(cfg_module, "load", load)
     with pytest.raises(SystemExit) as stop:
         main_module.main()
@@ -465,8 +546,9 @@ def test_main_stops_on_a_signal(tmp_path, monkeypatch, caplog, sig):
         except asyncio.CancelledError:
             stopped.append(True)
             raise
+
     monkeypatch.setattr(main_module, "run", run)
-    main_module.main()          # returns: the signal stops it, no exit code
+    main_module.main()  # returns: the signal stops it, no exit code
     assert stopped == [True]
     assert caplog.records[-1].getMessage() == "Stopped"
     assert logging.getLogger("aiomqtt").level == logging.WARNING
@@ -475,6 +557,7 @@ def test_main_stops_on_a_signal(tmp_path, monkeypatch, caplog, sig):
 def test_python_m_runs_main(monkeypatch):
     def load():
         raise cfg_module.ConfigError("set account_id")
+
     monkeypatch.setattr(cfg_module, "load", load)
     # As python -m does it: the module runs fresh, not the copy the tests imported
     monkeypatch.delitem(sys.modules, "r2_archive.__main__")

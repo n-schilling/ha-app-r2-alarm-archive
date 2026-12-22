@@ -1,16 +1,13 @@
 """Options, the free tier guard, keys and summaries, the bucket rules' log line and the
 queue in /data."""
 
-import json
 from datetime import UTC, datetime
+import json
 
 import pytest
 
 from conftest import BERLIN, make_config, options, unzip
-from r2_archive import archive as a
-from r2_archive import config as cfg_module
-from r2_archive import discovery as d
-from r2_archive import guard as guard_module
+from r2_archive import archive as a, config as cfg_module, discovery as d, guard as guard_module
 from r2_archive.cloudflare import Usage, parse_usage
 from r2_archive.guard import LIMITS, Guard
 from r2_archive.store import Queue, State
@@ -24,16 +21,19 @@ def test_options(cfg):
     assert cfg.free_tier_guard
 
 
-@pytest.mark.parametrize("extra, message", [
-    ({"bucket": ""}, "set bucket"),
-    ({"account_id": "xyz"}, "32 hex digits"),
-    ({"bucket": "Alarm_Archive"}, "no R2 bucket name"),
-    ({"log_entity": "Alarm Protokoll"}, "no entity ID"),
-    ({"alarm_panel": "sensor.x"}, "alarm_control_panel"),
-    ({"cameras": ["image.x"]}, "no camera entity"),
-    ({"camera_states": ["armed_home"]}, "not in snapshot_states"),
-    ({"api_token": ""}, "free_tier_guard needs api_token"),
-])
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        ({"bucket": ""}, "set bucket"),
+        ({"account_id": "xyz"}, "32 hex digits"),
+        ({"bucket": "Alarm_Archive"}, "no R2 bucket name"),
+        ({"log_entity": "Alarm Protokoll"}, "no entity ID"),
+        ({"alarm_panel": "sensor.x"}, "alarm_control_panel"),
+        ({"cameras": ["image.x"]}, "no camera entity"),
+        ({"camera_states": ["armed_home"]}, "not in snapshot_states"),
+        ({"api_token": ""}, "free_tier_guard needs api_token"),
+    ],
+)
 def test_bad_options(tmp_path, extra, message):
     with pytest.raises(cfg_module.ConfigError, match=message):
         make_config(tmp_path, **extra)
@@ -53,13 +53,16 @@ async def test_broker_from_the_supervisor_later(tmp_path, monkeypatch):
     """Without mqtt_host the options load anyway; the broker is asked for
     until the Supervisor knows one, archiving does not wait for it."""
     from r2_archive import __main__ as main
+
     monkeypatch.setattr(main, "BACKOFF", (0,))
     path = tmp_path / "o.json"
     path.write_text(json.dumps({**options(), "mqtt_host": ""}))
     cfg = cfg_module.load(path)
     assert cfg.mqtt is None
-    answers = [cfg_module.BrokerUnavailable("no broker"), {"host": "core-mosquitto", "port": 1883,
-                                                          "username": "u", "password": "p"}]
+    answers = [
+        cfg_module.BrokerUnavailable("no broker"),
+        {"host": "core-mosquitto", "port": 1883, "username": "u", "password": "p"},
+    ]
 
     def lookup():
         answer = answers.pop(0)
@@ -77,8 +80,8 @@ def test_guard_needs_a_recent_figure():
     assert guard.limit_reached(0, MONTH) is None
     guard.update(Usage(0, 0, 0), now=100, month=MONTH)
     assert guard.allows(100, MONTH, class_a=1)
-    assert not guard.allows(100 + 3601, MONTH, class_a=1)       # too old
-    assert not guard.allows(100, (2026, 11), class_a=1)         # last month's figure
+    assert not guard.allows(100 + 3601, MONTH, class_a=1)  # too old
+    assert not guard.allows(100, (2026, 11), class_a=1)  # last month's figure
 
 
 def test_guard_stays_ten_percent_below():
@@ -100,23 +103,48 @@ def test_guard_off_allows_everything():
 
 
 def test_parse_usage():
-    data = {"data": {"viewer": {"accounts": [{
-        "operations": [{"sum": {"requests": 5}, "dimensions": {"actionType": "PutObject"}},
-                       {"sum": {"requests": 2}, "dimensions": {"actionType": "ListObjects"}},
-                       {"sum": {"requests": 7}, "dimensions": {"actionType": "GetObject"}},
-                       {"sum": {"requests": 9}, "dimensions": {"actionType": "DeleteObject"}}],
-        "storage": [{"max": {"payloadSize": 100, "metadataSize": 1}, "dimensions": {"bucketName": "a"}},
-                    {"max": {"payloadSize": 50, "metadataSize": 0}, "dimensions": {"bucketName": "b"}}],
-    }]}}}
+    data = {
+        "data": {
+            "viewer": {
+                "accounts": [
+                    {
+                        "operations": [
+                            {"sum": {"requests": 5}, "dimensions": {"actionType": "PutObject"}},
+                            {"sum": {"requests": 2}, "dimensions": {"actionType": "ListObjects"}},
+                            {"sum": {"requests": 7}, "dimensions": {"actionType": "GetObject"}},
+                            {"sum": {"requests": 9}, "dimensions": {"actionType": "DeleteObject"}},
+                        ],
+                        "storage": [
+                            {
+                                "max": {"payloadSize": 100, "metadataSize": 1},
+                                "dimensions": {"bucketName": "a"},
+                            },
+                            {
+                                "max": {"payloadSize": 50, "metadataSize": 0},
+                                "dimensions": {"bucketName": "b"},
+                            },
+                        ],
+                    }
+                ]
+            }
+        }
+    }
     assert parse_usage(data) == Usage(7, 7, 151)
     for group in data["data"]["viewer"]["accounts"][0]["operations"]:
-        group["dimensions"]["bucketName"] = "eu_a" if group["dimensions"]["actionType"] == "PutObject" else "b"
+        group["dimensions"]["bucketName"] = (
+            "eu_a" if group["dimensions"]["actionType"] == "PutObject" else "b"
+        )
     assert parse_usage(data, {"a", "eu_a"}) == Usage(7, 7, 151, 5, 0, 101)
 
 
 # --- Keys, objects, summaries ----------------------------------------------------
-RAW = {"when": 1793403762.5, "name": "Alarm", "message": "Nacht scharf geschaltet",
-       "entity_id": "input_boolean.alarm_log", "context_user_id": "u1"}
+RAW = {
+    "when": 1793403762.5,
+    "name": "Alarm",
+    "message": "Nacht scharf geschaltet",
+    "entity_id": "input_boolean.alarm_log",
+    "context_user_id": "u1",
+}
 
 
 def test_log_entry_filter():
@@ -134,8 +162,12 @@ def test_log_key_is_stable_and_local():
     assert datetime.fromtimestamp(RAW["when"], UTC).strftime("%d %H:%M") == "30 23:42"
     assert day == "2026-10-31"
     assert key.startswith("protokoll/2026/10/31/20261030T234242.500000Z_") and key.endswith(".json")
-    assert json.loads(body) == {"time": "2026-10-30T23:42:42.500000+00:00", "name": "Alarm",
-                                "message": RAW["message"], "user_id": "u1"}
+    assert json.loads(body) == {
+        "time": "2026-10-30T23:42:42.500000+00:00",
+        "name": "Alarm",
+        "message": RAW["message"],
+        "user_id": "u1",
+    }
     other = a.log_object({**entry, "message": "anders"}, BERLIN)[0]
     assert other != key
 
@@ -143,18 +175,35 @@ def test_log_key_is_stable_and_local():
 def test_snapshot_bodies():
     moment = datetime(2026, 10, 31, 10, 17, 33, tzinfo=UTC)
     folder, day = a.snapshot_folder(moment, "triggered", BERLIN)
-    assert folder == "snapshots/2026/10/31/20261031T101733.000000Z_triggered/" and day == "2026-10-31"
+    assert (
+        folder == "snapshots/2026/10/31/20261031T101733.000000Z_triggered/" and day == "2026-10-31"
+    )
     assert a.camera_file("camera.front_medium") == "kamera_front_medium.jpg"
     states = unzip(a.states_body(moment, [{"entity_id": "x", "state": "on"}], True))
     assert states["reconstructed"] and states["states"][0]["entity_id"] == "x"
-    meta = json.loads(a.meta_body(moment, "alarm_control_panel.z", "armed_night", "triggered", {},
-                                  None, {"camera.a": "kamera_a.jpg", "camera.b": None}, False))
-    assert meta["cameras"] == {"camera.a": "kamera_a.jpg"} and meta["missing_cameras"] == ["camera.b"]
+    meta = json.loads(
+        a.meta_body(
+            moment,
+            "alarm_control_panel.z",
+            "armed_night",
+            "triggered",
+            {},
+            None,
+            {"camera.a": "kamera_a.jpg", "camera.b": None},
+            False,
+        )
+    )
+    assert meta["cameras"] == {"camera.a": "kamera_a.jpg"} and meta["missing_cameras"] == [
+        "camera.b"
+    ]
     assert meta["reason"] is None
     folder, _ = a.snapshot_folder(moment, a.REQUEST, BERLIN)
     assert folder == "snapshots/2026/10/31/20261031T101733.000000Z_request/"
-    meta = json.loads(a.meta_body(moment, None, None, a.REQUEST, {}, None, {}, False,
-                                  reason="Guest opened the study"))
+    meta = json.loads(
+        a.meta_body(
+            moment, None, None, a.REQUEST, {}, None, {}, False, reason="Guest opened the study"
+        )
+    )
     assert meta["to"] == "request" and meta["reason"] == "Guest opened the study"
 
 
@@ -167,38 +216,71 @@ def test_request_reason():
 
 
 def test_summary_text():
-    entries = [("protokoll/2026/10/31/b.json", json.dumps({"time": "2026-10-31T10:17:44+00:00",
-                                                            "message": "Manuell entschärft"}).encode()),
-               ("protokoll/2026/10/31/a.json", json.dumps({"time": "2026-10-31T10:17:33+00:00",
-                                                            "message": "ALARM ausgelöst"}).encode())]
-    text = a.summary_text("2026-10-31", entries, ["snapshots/2026/10/31/x/"], BERLIN, 0,
-                          datetime(2026, 11, 1, 0, 5, tzinfo=UTC)).decode()
+    entries = [
+        (
+            "protokoll/2026/10/31/b.json",
+            json.dumps(
+                {"time": "2026-10-31T10:17:44+00:00", "message": "Manuell entschärft"}
+            ).encode(),
+        ),
+        (
+            "protokoll/2026/10/31/a.json",
+            json.dumps(
+                {"time": "2026-10-31T10:17:33+00:00", "message": "ALARM ausgelöst"}
+            ).encode(),
+        ),
+    ]
+    text = a.summary_text(
+        "2026-10-31",
+        entries,
+        ["snapshots/2026/10/31/x/"],
+        BERLIN,
+        0,
+        datetime(2026, 11, 1, 0, 5, tzinfo=UTC),
+    ).decode()
     lines = text.splitlines()
     assert lines[0] == "Alarm-Protokoll 31.10.2026"
-    assert lines[3:5] == ["31.10.2026 11:17:33 - ALARM ausgelöst", "31.10.2026 11:17:44 - Manuell entschärft"]
-    assert "  snapshots/2026/10/31/x/" in lines and "2 Einträge, erstellt 2026-11-01T01:05:00+01:00" in text
+    assert lines[3:5] == [
+        "31.10.2026 11:17:33 - ALARM ausgelöst",
+        "31.10.2026 11:17:44 - Manuell entschärft",
+    ]
+    assert (
+        "  snapshots/2026/10/31/x/" in lines
+        and "2 Einträge, erstellt 2026-11-01T01:05:00+01:00" in text
+    )
     assert a.summary_key("2026-10-31", 0) == "zusammenfassung/2026/10/2026-10-31.txt"
     assert a.summary_key("2026-10-31", 2) == "zusammenfassung/2026/10/2026-10-31-nachtrag-2.txt"
-    empty = a.summary_text("2026-10-30", [], [], BERLIN, 1, datetime(2026, 11, 1, tzinfo=UTC)).decode()
+    empty = a.summary_text(
+        "2026-10-30", [], [], BERLIN, 1, datetime(2026, 11, 1, tzinfo=UTC)
+    ).decode()
     assert "Nachtrag 1" in empty and "(keine Einträge)" in empty
 
 
 # --- Bucket rules ---------------------------------------------------------------
 def lifecycle(prefix, days, enabled=True):
-    return {"id": f"del-{prefix}", "enabled": enabled, "conditions": {"prefix": prefix},
-            "deleteObjectsTransition": {"condition": {"type": "Age", "maxAge": days * 86400}}}
+    return {
+        "id": f"del-{prefix}",
+        "enabled": enabled,
+        "conditions": {"prefix": prefix},
+        "deleteObjectsTransition": {"condition": {"type": "Age", "maxAge": days * 86400}},
+    }
 
 
 def lock(prefix, days=None):
-    condition = {"type": "Indefinite"} if days is None else {"type": "Age", "maxAgeSeconds": days * 86400}
+    condition = (
+        {"type": "Indefinite"} if days is None else {"type": "Age", "maxAgeSeconds": days * 86400}
+    )
     return {"id": f"lock-{prefix}", "enabled": True, "prefix": prefix, "condition": condition}
 
 
 def test_describe_rules():
     assert a.describe_rules([], []) == "lifecycle deletes nothing; lock holds nothing"
-    assert a.describe_rules([lifecycle("snapshots/", 365), lifecycle("protokoll/", 1, enabled=False)],
-                            [lock("protokoll/"), lock("", 30)]) == (
-        "lifecycle deletes snapshots/ after 365 days; lock holds protokoll/ indefinitely, whole bucket 30 days")
+    assert a.describe_rules(
+        [lifecycle("snapshots/", 365), lifecycle("protokoll/", 1, enabled=False)],
+        [lock("protokoll/"), lock("", 30)],
+    ) == (
+        "lifecycle deletes snapshots/ after 365 days; lock holds protokoll/ indefinitely, whole bucket 30 days"
+    )
 
 
 # --- Queue and state ---------------------------------------------------------------
@@ -238,8 +320,17 @@ def test_discovery():
     payload = d.device_payload(d.Context("homeassistant", "0.1.0", None))
     assert d.device_topic("homeassistant") == "homeassistant/device/r2_alarm_archive/config"
     comps = payload["components"]
-    assert set(comps) == {"archiving", "r2_connection", "queue", "last_upload", "last_summary", "free_tier_usage",
-                          "free_tier_limit", "bucket_rules", "token_expiring"}
+    assert set(comps) == {
+        "archiving",
+        "r2_connection",
+        "queue",
+        "last_upload",
+        "last_summary",
+        "free_tier_usage",
+        "free_tier_limit",
+        "bucket_rules",
+        "token_expiring",
+    }
     # The removed entity goes with its platform only, so Home Assistant deletes it
     assert comps.pop("bucket_rules") == {"platform": "binary_sensor"}
     assert all(c["unique_id"].startswith("r2_alarm_archive_") for c in comps.values())
@@ -275,8 +366,10 @@ def test_key_parts():
     assert a.camera_file("camera.front", 3) == "kamera_front_3.jpg"
 
 
-@pytest.mark.parametrize("extra, message", [({"camera_pictures": 0}, "camera_pictures"),
-                                            ({"camera_interval": "x"}, "camera_interval")])
+@pytest.mark.parametrize(
+    "extra, message",
+    [({"camera_pictures": 0}, "camera_pictures"), ({"camera_interval": "x"}, "camera_interval")],
+)
 def test_series_options(tmp_path, extra, message):
     with pytest.raises(cfg_module.ConfigError, match=message):
         make_config(tmp_path, **extra)
@@ -287,38 +380,45 @@ LOG_KEY = "protokoll/2026/10/31/20261031T101733.000000Z_0123abcd.json"
 SNAP = "snapshots/2026/10/31/20261031T101733.000000Z_triggered"
 
 
-@pytest.mark.parametrize("key, valid", [
-    (LOG_KEY, True),
-    (f"{SNAP}/meta.json", True),
-    (f"{SNAP}/zustand.json.gz", True),
-    (f"{SNAP}/kamera_front_door_2.jpg", True),
-    ("snapshots/2026/10/31/20261031T101733.000000Z_request/meta.json", True),
-    ("zusammenfassung/2026/10/2026-10-31-nachtrag-2.txt", True),
-    # What a bucket can hold beside the app's own keys
-    ('snapshots/2026/10/31/20261031T000000.000000Z_x"><svg onload=alert(1)>/meta.json', False),
-    ("snapshots/2026/10/31/../../../../etc/meta.json", False),
-    ("snapshots/2026/10/31/20261031T101733.000000Z_triggered/../x/meta.json", False),
-    (f"{SNAP}/notes.txt", False),
-    (f"{SNAP}/kamera_Front.jpg", False),
-    ("protokoll/2026/02/30/20260230T101733.000000Z_0123abcd.json", False),
-    ("protokoll/2026/10/31/a.json", False),
-    ("zusammenfassung/2026/10/2026-10-31-nachtrag-+1.txt", False),
-    ("altbestand/history.txt", False),
-])
+@pytest.mark.parametrize(
+    "key, valid",
+    [
+        (LOG_KEY, True),
+        (f"{SNAP}/meta.json", True),
+        (f"{SNAP}/zustand.json.gz", True),
+        (f"{SNAP}/kamera_front_door_2.jpg", True),
+        ("snapshots/2026/10/31/20261031T101733.000000Z_request/meta.json", True),
+        ("zusammenfassung/2026/10/2026-10-31-nachtrag-2.txt", True),
+        # What a bucket can hold beside the app's own keys
+        ('snapshots/2026/10/31/20261031T000000.000000Z_x"><svg onload=alert(1)>/meta.json', False),
+        ("snapshots/2026/10/31/../../../../etc/meta.json", False),
+        ("snapshots/2026/10/31/20261031T101733.000000Z_triggered/../x/meta.json", False),
+        (f"{SNAP}/notes.txt", False),
+        (f"{SNAP}/kamera_Front.jpg", False),
+        ("protokoll/2026/02/30/20260230T101733.000000Z_0123abcd.json", False),
+        ("protokoll/2026/10/31/a.json", False),
+        ("zusammenfassung/2026/10/2026-10-31-nachtrag-+1.txt", False),
+        ("altbestand/history.txt", False),
+    ],
+)
 def test_valid_key(key, valid):
     assert a.valid_key(key) is valid
 
 
 def test_snapshot_keeps_no_access_tokens():
-    attrs = {"friendly_name": "Front", "access_token": "secret", "entity_picture": "/api/camera_proxy/x?token=t"}
+    attrs = {
+        "friendly_name": "Front",
+        "access_token": "secret",
+        "entity_picture": "/api/camera_proxy/x?token=t",
+    }
     assert a.without_secrets(attrs) == {"friendly_name": "Front"}
 
 
 def test_guard_keeps_own_operations_until_the_analytics_show_them():
     guard = Guard(enabled=True)
     guard.update(Usage(0, 0, 0), now=1000, month=MONTH)
-    guard.count(class_a=100, storage=5000, now=1000)       # just before the poll
-    guard.count(class_a=1, now=100)                         # long before it
+    guard.count(class_a=100, storage=5000, now=1000)  # just before the poll
+    guard.count(class_a=1, now=100)  # long before it
     # The next figure lags: the recent uploads still count, the old ones are in it
     guard.update(Usage(1, 0, 0), now=1200, month=MONTH)
     assert guard.own == {"class_a": 100, "class_b": 0, "storage": 5000}

@@ -10,13 +10,13 @@ meta file written after it; without the meta file it does not exist.
 from __future__ import annotations
 
 import contextlib
+from dataclasses import dataclass
 import json
 import logging
 import os
+from pathlib import Path
 import shutil
 import time
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 LOGGER = logging.getLogger(__name__)
@@ -34,19 +34,19 @@ def write_atomic(path: Path, data: bytes) -> None:
 @dataclass(frozen=True)
 class Item:
     seq: int
-    key: str             # object key in the bucket
-    kind: str            # "log", "snapshots" or "summaries"
-    day: str             # local date YYYY-MM-DD the object belongs to
+    key: str  # object key in the bucket
+    kind: str  # "log", "snapshots" or "summaries"
+    day: str  # local date YYYY-MM-DD the object belongs to
     content_type: str
     size: int
-    queued: float        # epoch seconds when it was queued
+    queued: float  # epoch seconds when it was queued
 
 
 @dataclass(frozen=True)
 class Quarantined:
     name: str
     size: int
-    moved: float         # epoch seconds when it was set aside
+    moved: float  # epoch seconds when it was set aside
 
 
 class Queue:
@@ -98,7 +98,9 @@ class Queue:
     def quarantined(self) -> list[Quarantined]:
         """What lies in the quarantine; gone once the user deletes it."""
         try:
-            paths = sorted(p for p in self.quarantine.iterdir() if p.is_file() and not p.name.startswith("."))
+            paths = sorted(
+                p for p in self.quarantine.iterdir() if p.is_file() and not p.name.startswith(".")
+            )
         except OSError:
             return []
         out = []
@@ -121,8 +123,14 @@ class Queue:
         seq = self._next
         self._next += 1
         write_atomic(self._folder / f"{seq:010d}.bin", body)
-        meta = {"key": key, "kind": kind, "day": day, "content_type": content_type, "size": len(body),
-                "queued": time.time()}
+        meta = {
+            "key": key,
+            "kind": kind,
+            "day": day,
+            "content_type": content_type,
+            "size": len(body),
+            "queued": time.time(),
+        }
         write_atomic(self._folder / f"{seq:010d}.json", json.dumps(meta).encode())
         self._items[seq] = Item(seq=seq, **meta)
         self._keys.add(key)
@@ -157,16 +165,16 @@ class State:
         self._path = path
         try:
             self.data: dict[str, Any] = json.loads(path.read_text())
-        except (OSError, ValueError):
+        except OSError, ValueError:
             self.data = {}
-        self.data.setdefault("log_cursor", None)      # "when" of the newest queued log entry
-        self.data.setdefault("panel_cursor", None)    # time of the newest panel change handled
-        self.data.setdefault("installed", None)       # local date of the first start
-        self.data.setdefault("uploaded", {})          # day -> keys confirmed by R2
-        self.data.setdefault("summaries", {})         # day -> {"covered": [...], "files": n}
+        self.data.setdefault("log_cursor", None)  # "when" of the newest queued log entry
+        self.data.setdefault("panel_cursor", None)  # time of the newest panel change handled
+        self.data.setdefault("installed", None)  # local date of the first start
+        self.data.setdefault("uploaded", {})  # day -> keys confirmed by R2
+        self.data.setdefault("summaries", {})  # day -> {"covered": [...], "files": n}
         self.data.setdefault("last_upload", None)
         self.data.setdefault("last_summary", None)
-        self.data.setdefault("storage_days", {})      # UTC date -> [account bytes, bucket bytes]
+        self.data.setdefault("storage_days", {})  # UTC date -> [account bytes, bucket bytes]
         self._sets = {day: set(keys) for day, keys in self.data["uploaded"].items()}
         # Days whose summary covers every uploaded key
         self._complete: set[str] = set()

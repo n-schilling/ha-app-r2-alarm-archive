@@ -5,18 +5,18 @@ gone."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
+from pathlib import Path
 import signal
 import sys
-from pathlib import Path
 
 import aiohttp
 import aiomqtt
 
-from . import config as cfg_module
-from . import discovery as d
+from . import config as cfg_module, discovery as d
 from .app import BACKOFF, Archive
 from .cloudflare import Cloudflare
 from .ha import HA
@@ -63,15 +63,24 @@ async def mqtt_loop(cfg: cfg_module.Config, archive: Archive, ctx: d.Context, sl
     while True:
         broker = await find_broker(cfg)
         try:
-            async with aiomqtt.Client(broker["host"], broker["port"], username=broker["username"],
-                                      password=broker["password"], will=will,
-                                      identifier=f"{slug}-archive") as mqtt:
+            async with aiomqtt.Client(
+                broker["host"],
+                broker["port"],
+                username=broker["username"],
+                password=broker["password"],
+                will=will,
+                identifier=f"{slug}-archive",
+            ) as mqtt:
                 LOGGER.info("Connected to MQTT %s:%d", broker["host"], broker["port"])
                 failures = 0
-                await mqtt.publish(d.device_topic(cfg.discovery_prefix),
-                                   json.dumps(d.device_payload(ctx)), qos=1, retain=True)
+                await mqtt.publish(
+                    d.device_topic(cfg.discovery_prefix),
+                    json.dumps(d.device_payload(ctx)),
+                    qos=1,
+                    retain=True,
+                )
                 await mqtt.publish(d.AVAILABILITY, "online", qos=1, retain=True)
-                for name in d.REMOVED_TOPICS:   # retained values of removed entities
+                for name in d.REMOVED_TOPICS:  # retained values of removed entities
                     await mqtt.publish(d.topic(name), b"", qos=1, retain=True)
                 sent: dict[str, str] = {}
                 try:
@@ -90,10 +99,10 @@ async def mqtt_loop(cfg: cfg_module.Config, archive: Archive, ctx: d.Context, sl
                             pass
                 finally:
                     # A regular stop: the last will only covers a dying app
-                    try:
-                        await asyncio.shield(mqtt.publish(d.AVAILABILITY, "offline", qos=1, retain=True))
-                    except aiomqtt.MqttError:
-                        pass
+                    with contextlib.suppress(aiomqtt.MqttError):
+                        await asyncio.shield(
+                            mqtt.publish(d.AVAILABILITY, "offline", qos=1, retain=True)
+                        )
         except aiomqtt.MqttError as err:
             delay = BACKOFF[min(failures, len(BACKOFF) - 1)]
             failures += 1
@@ -108,17 +117,38 @@ async def run(cfg: cfg_module.Config) -> None:
     page_slug = host_slug()
     slug = page_slug or "r2_alarm_archive"
     version = os.environ.get("APP_VERSION") or "unknown"
-    ctx = d.Context(prefix=cfg.discovery_prefix, version=version,
-                    config_url=f"homeassistant://config/app/{slug}/info")
+    ctx = d.Context(
+        prefix=cfg.discovery_prefix,
+        version=version,
+        config_url=f"homeassistant://config/app/{slug}/info",
+    )
     async with aiohttp.ClientSession() as http:
-        cloudflare = Cloudflare(http, cfg.api_token, cfg.account_id, cfg.bucket, cfg.jurisdiction) \
-            if cfg.api_token else None
-        archive = Archive(cfg, HA(http, token),
-                          R2(http, cfg.account_id, cfg.jurisdiction, cfg.bucket, cfg.access_key_id,
-                             cfg.secret_access_key),
-                          cloudflare, Queue(DATA / "queue", PUBLIC / "quarantine"), State(DATA / "state.json"))
-        LOGGER.info("Archiving %s to bucket %s; %d objects waiting from before", cfg.log_entity,
-                    cfg.bucket, len(archive.queue))
+        cloudflare = (
+            Cloudflare(http, cfg.api_token, cfg.account_id, cfg.bucket, cfg.jurisdiction)
+            if cfg.api_token
+            else None
+        )
+        archive = Archive(
+            cfg,
+            HA(http, token),
+            R2(
+                http,
+                cfg.account_id,
+                cfg.jurisdiction,
+                cfg.bucket,
+                cfg.access_key_id,
+                cfg.secret_access_key,
+            ),
+            cloudflare,
+            Queue(DATA / "queue", PUBLIC / "quarantine"),
+            State(DATA / "state.json"),
+        )
+        LOGGER.info(
+            "Archiving %s to bucket %s; %d objects waiting from before",
+            cfg.log_entity,
+            cfg.bucket,
+            len(archive.queue),
+        )
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(mqtt_loop(cfg, archive, ctx, slug))
             tasks.create_task(archive.restore_index())
@@ -129,7 +159,9 @@ async def run(cfg: cfg_module.Config) -> None:
             tasks.create_task(archive.rules_loop())
             tasks.create_task(archive.token_loop())
             tasks.create_task(archive.summary_loop())
-            tasks.create_task(Web(archive, Cache(DATA / "cache"), slug=page_slug, version=version).run())
+            tasks.create_task(
+                Web(archive, Cache(DATA / "cache"), slug=page_slug, version=version).run()
+            )
 
 
 def main() -> None:
@@ -139,8 +171,11 @@ def main() -> None:
         logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s")
         LOGGER.error("%s", err)
         sys.exit(1)
-    logging.basicConfig(level=cfg.log_level, format="%(asctime)s %(levelname)s %(message)s",
-                        datefmt="%Y-%m-%d %H:%M:%S")
+    logging.basicConfig(
+        level=cfg.log_level,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
     logging.getLogger("aiomqtt").setLevel(logging.WARNING)
 
     async def main_task() -> None:

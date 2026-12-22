@@ -7,11 +7,11 @@ the objects are UTC.
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
 import gzip
 import hashlib
 import json
 import re
-from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 # Prefix per kind of data
@@ -20,8 +20,17 @@ DAY_SECONDS = 86400
 # Folder state of a snapshot an automation asked for, and the longest reason kept
 REQUEST = "request"
 REASON_MAX = 200
-PANEL_STATES = ("armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass",
-                "arming", "pending", "triggered", "disarmed")
+PANEL_STATES = (
+    "armed_home",
+    "armed_away",
+    "armed_night",
+    "armed_vacation",
+    "armed_custom_bypass",
+    "arming",
+    "pending",
+    "triggered",
+    "disarmed",
+)
 # Attributes that hold access tokens (cameras, media players); they stay out of the archive
 SECRET_ATTRIBUTES = ("access_token", "entity_picture")
 
@@ -30,7 +39,9 @@ SECRET_ATTRIBUTES = ("access_token", "entity_picture")
 _DAY = r"(?P<y>\d{4})/(?P<m>\d{2})/(?P<d>\d{2})/"
 _STAMP = r"\d{8}T\d{6}\.\d{6}Z"
 LOG_KEY = re.compile(rf"^protokoll/{_DAY}{_STAMP}_[0-9a-f]{{8}}\.json$")
-SNAPSHOT_FOLDER = re.compile(rf"^snapshots/{_DAY}{_STAMP}_(?:{'|'.join((*PANEL_STATES, REQUEST))})$")
+SNAPSHOT_FOLDER = re.compile(
+    rf"^snapshots/{_DAY}{_STAMP}_(?:{'|'.join((*PANEL_STATES, REQUEST))})$"
+)
 SNAPSHOT_FILE = re.compile(r"^(?:meta\.json|zustand\.json\.gz|kamera_[a-z0-9_]+\.jpg)$")
 
 
@@ -59,7 +70,7 @@ def log_entry(raw: dict, log_entity: str) -> dict | None:
         return None
     try:
         when = float(raw["when"])
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return None
     entry = {"time": utc(when).isoformat(), "when": when, "message": str(raw["message"])}
     if raw.get("name"):
@@ -76,8 +87,9 @@ def log_object(entry: dict, tz: ZoneInfo) -> tuple[str, str, bytes]:
     digest = hashlib.sha256(f"{entry['when']!r}|{entry['message']}".encode()).hexdigest()[:8]
     day = local_day(moment, tz)
     key = f"{PREFIX['log']}{day_folder(day)}{stamp(moment)}_{digest}.json"
-    body = json.dumps({k: v for k, v in entry.items() if k != "when"}, ensure_ascii=False,
-                      indent=1).encode()
+    body = json.dumps(
+        {k: v for k, v in entry.items() if k != "when"}, ensure_ascii=False, indent=1
+    ).encode()
     return key, day, body
 
 
@@ -135,7 +147,7 @@ def key_day(key: str) -> str | None:
     parts = key.split("/")
     try:
         return date(int(parts[1]), int(parts[2]), int(parts[3])).isoformat()
-    except (IndexError, ValueError):
+    except IndexError, ValueError:
         return None
 
 
@@ -154,21 +166,41 @@ def summary_part(key: str) -> tuple[str, int] | None:
 
 
 def states_body(moment: datetime, states: list[dict], reconstructed: bool) -> bytes:
-    data = {"time": moment.astimezone(UTC).isoformat(), "reconstructed": reconstructed,
-            "states": states}
+    data = {
+        "time": moment.astimezone(UTC).isoformat(),
+        "reconstructed": reconstructed,
+        "states": states,
+    }
     return gzip.compress(json.dumps(data, ensure_ascii=False).encode(), mtime=0)
 
 
-def meta_body(moment: datetime, panel: str, old: str | None, new: str, attributes: dict,
-              user_id: str | None, cameras: dict[str, str | None], reconstructed: bool,
-              series: dict[str, list[str]] | None = None, reason: str | None = None) -> bytes:
+def meta_body(
+    moment: datetime,
+    panel: str,
+    old: str | None,
+    new: str,
+    attributes: dict,
+    user_id: str | None,
+    cameras: dict[str, str | None],
+    reconstructed: bool,
+    series: dict[str, list[str]] | None = None,
+    reason: str | None = None,
+) -> bytes:
     """`cameras`: entity -> file name, or None when its picture is missing;
     `series`: entity -> all file names of its picture series, the first included;
     `reason`: what an automation gave when it asked for the snapshot."""
-    data = {"time": moment.astimezone(UTC).isoformat(), "panel": panel, "from": old, "to": new,
-            "reason": reason, "attributes": attributes, "user_id": user_id, "reconstructed": reconstructed,
-            "cameras": {cam: name for cam, name in cameras.items() if name},
-            "missing_cameras": [cam for cam, name in cameras.items() if not name]}
+    data = {
+        "time": moment.astimezone(UTC).isoformat(),
+        "panel": panel,
+        "from": old,
+        "to": new,
+        "reason": reason,
+        "attributes": attributes,
+        "user_id": user_id,
+        "reconstructed": reconstructed,
+        "cameras": {cam: name for cam, name in cameras.items() if name},
+        "missing_cameras": [cam for cam, name in cameras.items() if not name],
+    }
     if series:
         data["series"] = series
     return json.dumps(data, ensure_ascii=False, indent=1).encode()
@@ -181,8 +213,14 @@ def summary_key(day: str, part: int) -> str:
     return f"{PREFIX['summaries']}{year}/{month}/{day}{suffix}.txt"
 
 
-def summary_text(day: str, entries: list[tuple[str, bytes]], snapshots: list[str], tz: ZoneInfo,
-                 part: int, created: datetime) -> bytes:
+def summary_text(
+    day: str,
+    entries: list[tuple[str, bytes]],
+    snapshots: list[str],
+    tz: ZoneInfo,
+    part: int,
+    created: datetime,
+) -> bytes:
     """`entries`: (key, body) of the log objects in R2, `snapshots`: their folders."""
     shown = date.fromisoformat(day).strftime("%d.%m.%Y")
     title = f"Alarm-Protokoll {shown}" + (f" – Nachtrag {part}" if part else "")
@@ -193,13 +231,17 @@ def summary_text(day: str, entries: list[tuple[str, bytes]], snapshots: list[str
             entry = json.loads(body)
             moment = datetime.fromisoformat(entry["time"]).astimezone(tz)
             rows.append((moment, f"{moment.strftime('%d.%m.%Y %H:%M:%S')} - {entry['message']}"))
-        except (ValueError, KeyError, TypeError):
+        except ValueError, KeyError, TypeError:
             rows.append((datetime.max.replace(tzinfo=UTC), f"(nicht lesbar: {key})"))
     lines += [text for _, text in sorted(rows)] or ["(keine Einträge)"]
     if snapshots:
         lines += ["", "Snapshots:"] + [f"  {folder}" for folder in sorted(snapshots)]
-    lines += ["", f"{len(entries)} Einträge, erstellt {created.astimezone(tz).isoformat()}", "",
-              "SHA-256:"]
+    lines += [
+        "",
+        f"{len(entries)} Einträge, erstellt {created.astimezone(tz).isoformat()}",
+        "",
+        "SHA-256:",
+    ]
     lines += [f"  {hashlib.sha256(body).hexdigest()}  {key}" for key, body in sorted(entries)]
     return ("\n".join(lines) + "\n").encode()
 
@@ -208,6 +250,7 @@ def summary_text(day: str, entries: list[tuple[str, bytes]], snapshots: list[str
 def describe_rules(lifecycle: list[dict], locks: list[dict]) -> str:
     """The bucket's lifecycle and lock rules in one line for the log. The app does not
     manage them (they belong to the Cloudflare account), so they are only described."""
+
     def prefix(rule: dict, where: dict) -> str:
         return where.get("prefix") or "whole bucket"
 
@@ -215,7 +258,9 @@ def describe_rules(lifecycle: list[dict], locks: list[dict]) -> str:
     for rule in lifecycle:
         age = ((rule.get("deleteObjectsTransition") or {}).get("condition") or {}).get("maxAge")
         if rule.get("enabled") and age:
-            deletes.append(f"{prefix(rule, rule.get('conditions') or {})} after {age // DAY_SECONDS} days")
+            deletes.append(
+                f"{prefix(rule, rule.get('conditions') or {})} after {age // DAY_SECONDS} days"
+            )
     held = []
     for rule in locks:
         if not rule.get("enabled"):
@@ -228,5 +273,7 @@ def describe_rules(lifecycle: list[dict], locks: list[dict]) -> str:
         else:
             how = str(condition.get("date") or condition.get("type"))
         held.append(f"{prefix(rule, rule)} {how}")
-    return (f"lifecycle deletes {', '.join(deletes) if deletes else 'nothing'}; "
-            f"lock holds {', '.join(held) if held else 'nothing'}")
+    return (
+        f"lifecycle deletes {', '.join(deletes) if deletes else 'nothing'}; "
+        f"lock holds {', '.join(held) if held else 'nothing'}"
+    )

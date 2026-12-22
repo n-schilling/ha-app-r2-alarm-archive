@@ -3,31 +3,41 @@ made from options; puts the archive package on the path. Without pytest, so
 scripts/screenshots.py can serve its demo data with them inside the image."""
 
 import asyncio
+from datetime import UTC, datetime
 import gzip
 import json
-import sys
-from datetime import UTC, datetime
 from pathlib import Path
+import sys
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "r2_alarm_archive/rootfs/usr/lib"))
 
-from r2_archive import config as cfg_module  # noqa: E402
-from r2_archive.cloudflare import Usage  # noqa: E402
-from r2_archive.r2 import R2Error  # noqa: E402
+from r2_archive import config as cfg_module
+from r2_archive.cloudflare import Usage
+from r2_archive.r2 import R2Error
 
 BERLIN = ZoneInfo("Europe/Berlin")
 ACCOUNT = "0123456789abcdef0123456789abcdef"
 
 
 def options(**extra):
-    opts = {"account_id": ACCOUNT, "bucket": "alarm-archive", "jurisdiction": "default",
-            "access_key_id": "AKID", "secret_access_key": "SECRET", "api_token": "TOKEN",
-            "free_tier_guard": True, "log_entity": "input_boolean.alarm_log",
-            "alarm_panel": "alarm_control_panel.home",
-            "snapshot_states": ["armed_away", "armed_night", "triggered", "disarmed"],
-            "snapshot_entities": ["binary_sensor.doors_and_windows"], "snapshot_all_entities": False,
-            "cameras": ["camera.front"], "camera_states": ["armed_night", "triggered"], "mqtt_host": "localhost"}
+    opts = {
+        "account_id": ACCOUNT,
+        "bucket": "alarm-archive",
+        "jurisdiction": "default",
+        "access_key_id": "AKID",
+        "secret_access_key": "SECRET",
+        "api_token": "TOKEN",
+        "free_tier_guard": True,
+        "log_entity": "input_boolean.alarm_log",
+        "alarm_panel": "alarm_control_panel.home",
+        "snapshot_states": ["armed_away", "armed_night", "triggered", "disarmed"],
+        "snapshot_entities": ["binary_sensor.doors_and_windows"],
+        "snapshot_all_entities": False,
+        "cameras": ["camera.front"],
+        "camera_states": ["armed_night", "triggered"],
+        "mqtt_host": "localhost",
+    }
     opts.update(extra)
     return opts
 
@@ -103,6 +113,7 @@ class FakeHA:
 
     async def camera(self, entity_id):
         from r2_archive.ha import HAError
+
         if entity_id not in self.pictures:
             raise HAError(f"{entity_id}: HTTP 500")
         return self.pictures[entity_id]

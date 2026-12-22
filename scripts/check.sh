@@ -65,7 +65,8 @@ if command -v shellcheck > /dev/null; then
 else
     skipped+=("Shell scripts (no shellcheck)")
 fi
-run "Ruff" "$RUFF" check r2_alarm_archive/rootfs/usr/lib/r2_archive tests scripts
+run "Ruff check" "$RUFF" check .
+run "Ruff format" "$RUFF" format --check .
 run "Tests" "$PYTEST" -q --cov=r2_archive --cov-report=term-missing:skip-covered --cov-fail-under=97
 
 build() {

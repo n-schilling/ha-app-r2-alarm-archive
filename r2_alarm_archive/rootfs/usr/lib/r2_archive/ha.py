@@ -5,9 +5,9 @@ the REST API for camera pictures."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 import contextlib
 import itertools
-from collections.abc import AsyncIterator
 from typing import Any
 
 import aiohttp
@@ -47,8 +47,9 @@ class HA:
     async def connect(self) -> None:
         self._lost = None
         try:
-            self._ws = await self._http.ws_connect(f"{self._base}/websocket".replace("http", "ws", 1),
-                                                   heartbeat=30, max_msg_size=0)
+            self._ws = await self._http.ws_connect(
+                f"{self._base}/websocket".replace("http", "ws", 1), heartbeat=30, max_msg_size=0
+            )
             hello = await self._ws.receive_json()
             if hello.get("type") != "auth_required":
                 raise HAError(f"unexpected greeting {hello}")
@@ -56,7 +57,9 @@ class HA:
             answer = await self._ws.receive_json()
         except aiohttp.WSServerHandshakeError as err:
             if err.status in CORE_DOWN:
-                raise HAError(f"is not running (Supervisor answers {err.status})", down=True) from err
+                raise HAError(
+                    f"is not running (Supervisor answers {err.status})", down=True
+                ) from err
             raise HAError(f"websocket: {err}") from err
         except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
             raise HAError(f"websocket: {err or type(err).__name__}") from err
@@ -131,7 +134,8 @@ class HA:
         elif item.get("type") == "event" and msg_id in self._streams:
             self._streams[msg_id].put_nowait(item.get("event"))
 
-    async def call(self, message: dict[str, Any], timeout: float = 60) -> Any:
+    # The limit is for the answer alone, sending comes on top
+    async def call(self, message: dict[str, Any], timeout: float = 60) -> Any:  # noqa: ASYNC109
         if self._ws is None or self._ws.closed:
             raise HAError("websocket not connected")
         msg_id = next(self._ids)
@@ -185,35 +189,45 @@ class HA:
     def logbook(self, entity_id: str, start: str) -> AsyncIterator[dict]:
         """Log entries from `start` (ISO time), first those in the recorder,
         then live ones."""
-        return self.subscribe({"type": "logbook/event_stream", "start_time": start,
-                               "entity_ids": [entity_id]})
+        return self.subscribe(
+            {"type": "logbook/event_stream", "start_time": start, "entity_ids": [entity_id]}
+        )
 
     def panel_changes(self, entity_id: str) -> AsyncIterator[dict]:
-        return self.subscribe({"type": "subscribe_trigger",
-                               "trigger": {"trigger": "state", "entity_id": entity_id}})
+        return self.subscribe(
+            {"type": "subscribe_trigger", "trigger": {"trigger": "state", "entity_id": entity_id}}
+        )
 
     def snapshot_requests(self) -> AsyncIterator[dict]:
         """Events of type r2_alarm_archive_snapshot as they are fired; those
         fired while the websocket is closed are gone."""
         return self.subscribe({"type": "subscribe_events", "event_type": SNAPSHOT_EVENT})
 
-    async def history(self, entity_ids: list[str], start: str, end: str | None = None,
-                      attributes: bool = True) -> dict[str, list[dict]]:
+    async def history(
+        self, entity_ids: list[str], start: str, end: str | None = None, attributes: bool = True
+    ) -> dict[str, list[dict]]:
         """States from `start` on, the first one per entity being its state at
         `start`; compressed keys s (state), a (attributes), lc/lu (times)."""
-        message = {"type": "history/history_during_period", "start_time": start,
-                   "entity_ids": entity_ids, "include_start_time_state": True,
-                   "significant_changes_only": False, "minimal_response": False,
-                   "no_attributes": not attributes}
+        message = {
+            "type": "history/history_during_period",
+            "start_time": start,
+            "entity_ids": entity_ids,
+            "include_start_time_state": True,
+            "significant_changes_only": False,
+            "minimal_response": False,
+            "no_attributes": not attributes,
+        }
         if end:
             message["end_time"] = end
         return await self.call(message, timeout=120)
 
     async def camera(self, entity_id: str) -> bytes:
         try:
-            async with self._http.get(f"{self._base}/api/camera_proxy/{entity_id}",
-                                      headers={"Authorization": f"Bearer {self._token}"},
-                                      timeout=aiohttp.ClientTimeout(total=20)) as resp:
+            async with self._http.get(
+                f"{self._base}/api/camera_proxy/{entity_id}",
+                headers={"Authorization": f"Bearer {self._token}"},
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as resp:
                 if resp.status != 200:
                     raise HAError(f"{entity_id}: HTTP {resp.status}")
                 return await resp.read()

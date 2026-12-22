@@ -6,8 +6,8 @@ import contextlib
 from datetime import UTC, datetime
 
 import aiohttp
-import pytest
 from aiohttp import web
+import pytest
 
 from r2_archive.cloudflare import Cloudflare, CloudflareError, Usage
 from r2_archive.ha import HA, HAError
@@ -51,28 +51,69 @@ class FakeCore:
             data = msg.json()
             kind, msg_id = data["type"], data["id"]
             if kind == "get_config":
-                await ws.send_json({"id": msg_id, "type": "result", "success": True,
-                                    "result": {"time_zone": "Europe/Berlin"}})
+                await ws.send_json(
+                    {
+                        "id": msg_id,
+                        "type": "result",
+                        "success": True,
+                        "result": {"time_zone": "Europe/Berlin"},
+                    }
+                )
             elif kind == "logbook/event_stream":
                 assert data["entity_ids"] == ["input_boolean.alarm_log"]
-                await ws.send_json({"id": msg_id, "type": "result", "success": True, "result": None})
+                await ws.send_json(
+                    {"id": msg_id, "type": "result", "success": True, "result": None}
+                )
                 # Historical and live events can come batched in one frame
-                await ws.send_json([
-                    {"id": msg_id, "type": "event", "event": {"events": [{"message": "alt", "when": 1.0}]}},
-                    {"id": msg_id, "type": "event", "event": {"events": [{"message": "neu", "when": 2.0}]}},
-                ])
+                await ws.send_json(
+                    [
+                        {
+                            "id": msg_id,
+                            "type": "event",
+                            "event": {"events": [{"message": "alt", "when": 1.0}]},
+                        },
+                        {
+                            "id": msg_id,
+                            "type": "event",
+                            "event": {"events": [{"message": "neu", "when": 2.0}]},
+                        },
+                    ]
+                )
             elif kind == "subscribe_events":
                 assert data["event_type"] == "r2_alarm_archive_snapshot"
-                await ws.send_json({"id": msg_id, "type": "result", "success": True, "result": None})
-                await ws.send_json({"id": msg_id, "type": "event", "event": {
-                    "event_type": "r2_alarm_archive_snapshot", "data": {"reason": "Guest opened the study"},
-                    "time_fired": "2026-10-31T10:17:33.250000+00:00", "context": {"user_id": None}}})
+                await ws.send_json(
+                    {"id": msg_id, "type": "result", "success": True, "result": None}
+                )
+                await ws.send_json(
+                    {
+                        "id": msg_id,
+                        "type": "event",
+                        "event": {
+                            "event_type": "r2_alarm_archive_snapshot",
+                            "data": {"reason": "Guest opened the study"},
+                            "time_fired": "2026-10-31T10:17:33.250000+00:00",
+                            "context": {"user_id": None},
+                        },
+                    }
+                )
             elif kind == "history/history_during_period":
-                await ws.send_json({"id": msg_id, "type": "result", "success": True,
-                                    "result": {e: [{"s": "on", "lu": 1.0}] for e in data["entity_ids"]}})
+                await ws.send_json(
+                    {
+                        "id": msg_id,
+                        "type": "result",
+                        "success": True,
+                        "result": {e: [{"s": "on", "lu": 1.0}] for e in data["entity_ids"]},
+                    }
+                )
             else:
-                await ws.send_json({"id": msg_id, "type": "result", "success": False,
-                                    "error": {"code": "unknown_command", "message": "Unknown command."}})
+                await ws.send_json(
+                    {
+                        "id": msg_id,
+                        "type": "result",
+                        "success": False,
+                        "error": {"code": "unknown_command", "message": "Unknown command."},
+                    }
+                )
         return ws
 
 
@@ -85,7 +126,7 @@ async def core(aiohttp_server):
 
 
 async def test_websocket(core):
-    fake, ha, _, _ = core
+    _fake, ha, _, _ = core
     await ha.connect()
     assert (await ha.config())["time_zone"] == "Europe/Berlin"
     history = await ha.history(["a.b"], "2026-10-31T00:00:00+00:00")
@@ -169,29 +210,58 @@ class FakeApi:
         return web.json_response({"success": False, "errors": [{"code": 1000}]}, status=401)
 
     async def user_token(self, request):
-        return web.json_response({"success": True, "result": {"id": "t", "status": "active",
-                                                               "expires_on": self.expires_on}})
+        return web.json_response(
+            {
+                "success": True,
+                "result": {"id": "t", "status": "active", "expires_on": self.expires_on},
+            }
+        )
 
     async def graphql(self, request):
         if self.status != 200:
             return web.Response(status=self.status)
         body = await request.json()
         self.queries.append((request.headers, body["variables"]))
-        return web.json_response({"data": {"viewer": {"accounts": [{
-            "operations": [{"sum": {"requests": 3}, "dimensions": {"actionType": "PutObject"}}],
-            "storage": [{"max": {"payloadSize": 9, "metadataSize": 1}, "dimensions": {"bucketName": "x"}}],
-        }]}}, "errors": None})
+        return web.json_response(
+            {
+                "data": {
+                    "viewer": {
+                        "accounts": [
+                            {
+                                "operations": [
+                                    {
+                                        "sum": {"requests": 3},
+                                        "dimensions": {"actionType": "PutObject"},
+                                    }
+                                ],
+                                "storage": [
+                                    {
+                                        "max": {"payloadSize": 9, "metadataSize": 1},
+                                        "dimensions": {"bucketName": "x"},
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                },
+                "errors": None,
+            }
+        )
 
     async def rules(self, request):
         what = request.match_info["what"]
-        return web.json_response({"success": True, "errors": [], "result": {"rules": [{"id": what}]}})
+        return web.json_response(
+            {"success": True, "errors": [], "result": {"rules": [{"id": what}]}}
+        )
 
 
 async def test_cloudflare(aiohttp_server):
     fake = FakeApi()
     server = await aiohttp_server(fake.app())
     async with aiohttp.ClientSession() as http:
-        api = Cloudflare(http, "tok", "acc", "bucket", "eu", api=f"http://{server.host}:{server.port}")
+        api = Cloudflare(
+            http, "tok", "acc", "bucket", "eu", api=f"http://{server.host}:{server.port}"
+        )
         usage = await api.usage(datetime(2026, 10, 31, 8, 0, tzinfo=UTC))
         assert usage == Usage(3, 0, 10)
         headers, variables = fake.queries[0]
@@ -228,6 +298,7 @@ async def test_send_on_a_broken_line_is_an_ha_error(core, monkeypatch):
 
     async def broken(*args, **kwargs):
         raise ConnectionResetError("Cannot write to closing transport")
+
     monkeypatch.setattr(ha._ws, "send_json", broken)
     with pytest.raises(HAError, match="closing transport"):
         await ha.config()
@@ -246,6 +317,7 @@ async def test_panel_trigger_uses_the_trigger_key(core):
     async def spy(data, *args, **kwargs):
         sent.append(data)
         await original(data, *args, **kwargs)
+
     ha._ws.send_json = spy
     with pytest.raises(HAError):
         await anext(ha.panel_changes("alarm_control_panel.home"))
@@ -278,19 +350,33 @@ async def odd_api(aiohttp_server):
     fake = OddApi()
     server = await aiohttp_server(fake.app())
     async with aiohttp.ClientSession() as http:
-        yield fake, Cloudflare(http, "tok", "acc", "bucket", "default", api=f"http://{server.host}:{server.port}")
+        yield (
+            fake,
+            Cloudflare(
+                http, "tok", "acc", "bucket", "default", api=f"http://{server.host}:{server.port}"
+            ),
+        )
 
 
 NOW = datetime(2026, 10, 31, 8, 0, tzinfo=UTC)
 VERIFY = ("accounts/acc/tokens/verify", "user/tokens/verify")
 
 
-@pytest.mark.parametrize(("answer", "message"), [
-    ((500, {}), r"graphql: HTTP 500"),
-    ((200, b"<html>maintenance</html>"), r"graphql: .*"),
-    ((200, {"data": None, "errors": [{"message": "quota exceeded"}]}), r"^GraphQL: quota exceeded$"),
-    ((200, {"data": {"viewer": {"accounts": []}}, "errors": None}), r"no R2 usage in the answer"),
-])
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        ((500, {}), r"graphql: HTTP 500"),
+        ((200, b"<html>maintenance</html>"), r"graphql: .*"),
+        (
+            (200, {"data": None, "errors": [{"message": "quota exceeded"}]}),
+            r"^GraphQL: quota exceeded$",
+        ),
+        (
+            (200, {"data": {"viewer": {"accounts": []}}, "errors": None}),
+            r"no R2 usage in the answer",
+        ),
+    ],
+)
 async def test_usage_not_read(odd_api, answer, message):
     fake, api = odd_api
     fake.answers["graphql"] = answer
@@ -302,38 +388,97 @@ async def test_usage_of_the_own_bucket(odd_api):
     """The account's figures and, apart, the share of the archive's bucket;
     operations of other kinds count for neither class."""
     fake, api = odd_api
-    fake.answers["graphql"] = (200, {"data": {"viewer": {"accounts": [{
-        "operations": [
-            {"sum": {"requests": 5}, "dimensions": {"actionType": "PutObject", "bucketName": "bucket"}},
-            {"sum": {"requests": 2}, "dimensions": {"actionType": "PutObject", "bucketName": "other"}},
-            {"sum": {"requests": 7}, "dimensions": {"actionType": "GetObject", "bucketName": "bucket"}},
-            {"sum": {"requests": 9}, "dimensions": {"actionType": "DeleteObject", "bucketName": "bucket"}},
-        ],
-        "storage": [{"max": {"payloadSize": 90, "metadataSize": 10}, "dimensions": {"bucketName": "bucket"}},
-                    {"max": {"payloadSize": 50}, "dimensions": {"bucketName": "other"}}],
-    }]}}, "errors": None})
+    fake.answers["graphql"] = (
+        200,
+        {
+            "data": {
+                "viewer": {
+                    "accounts": [
+                        {
+                            "operations": [
+                                {
+                                    "sum": {"requests": 5},
+                                    "dimensions": {
+                                        "actionType": "PutObject",
+                                        "bucketName": "bucket",
+                                    },
+                                },
+                                {
+                                    "sum": {"requests": 2},
+                                    "dimensions": {
+                                        "actionType": "PutObject",
+                                        "bucketName": "other",
+                                    },
+                                },
+                                {
+                                    "sum": {"requests": 7},
+                                    "dimensions": {
+                                        "actionType": "GetObject",
+                                        "bucketName": "bucket",
+                                    },
+                                },
+                                {
+                                    "sum": {"requests": 9},
+                                    "dimensions": {
+                                        "actionType": "DeleteObject",
+                                        "bucketName": "bucket",
+                                    },
+                                },
+                            ],
+                            "storage": [
+                                {
+                                    "max": {"payloadSize": 90, "metadataSize": 10},
+                                    "dimensions": {"bucketName": "bucket"},
+                                },
+                                {"max": {"payloadSize": 50}, "dimensions": {"bucketName": "other"}},
+                            ],
+                        }
+                    ]
+                }
+            },
+            "errors": None,
+        },
+    )
     assert await api.usage(NOW) == Usage(7, 7, 150, 5, 7, 100)
 
 
 async def test_rules_not_read(odd_api):
     fake, api = odd_api
     fake.answers["accounts/acc/r2/buckets/bucket/lifecycle"] = (
-        200, {"success": False, "errors": [{"code": 10006, "message": "bucket not found"}]})
-    with pytest.raises(CloudflareError, match="lifecycle rules: .*bucket not found"):
+        200,
+        {"success": False, "errors": [{"code": 10006, "message": "bucket not found"}]},
+    )
+    with pytest.raises(CloudflareError, match=r"lifecycle rules: .*bucket not found"):
         await api.lifecycle_rules()
     fake.answers["accounts/acc/r2/buckets/bucket/lock"] = (200, {"success": True, "result": None})
     assert await api.lock_rules() == []
 
 
-@pytest.mark.parametrize(("answers", "message"), [
-    ({VERIFY[0]: (500, {})}, r"tokens/verify: HTTP 500"),
-    ({VERIFY[0]: (200, b"not json")}, r"tokens/verify: "),
-    ({VERIFY[0]: (200, {"success": True, "result": {"status": "disabled"}})}, r"not active: disabled"),
-    ({VERIFY[1]: (200, {"success": False, "errors": [{"code": 1000}]})}, r"not active: \[\{'code': 1000\}\]"),
-    ({VERIFY[0]: (200, {"success": True, "result": {"status": "active", "expires_on": "soon"}})},
-     r"unreadable expires_on 'soon'"),
-    ({VERIFY[0]: (401, {}), VERIFY[1]: (400, {})}, r"^api_token could not be verified$"),
-])
+@pytest.mark.parametrize(
+    ("answers", "message"),
+    [
+        ({VERIFY[0]: (500, {})}, r"tokens/verify: HTTP 500"),
+        ({VERIFY[0]: (200, b"not json")}, r"tokens/verify: "),
+        (
+            {VERIFY[0]: (200, {"success": True, "result": {"status": "disabled"}})},
+            r"not active: disabled",
+        ),
+        (
+            {VERIFY[1]: (200, {"success": False, "errors": [{"code": 1000}]})},
+            r"not active: \[\{'code': 1000\}\]",
+        ),
+        (
+            {
+                VERIFY[0]: (
+                    200,
+                    {"success": True, "result": {"status": "active", "expires_on": "soon"}},
+                )
+            },
+            r"unreadable expires_on 'soon'",
+        ),
+        ({VERIFY[0]: (401, {}), VERIFY[1]: (400, {})}, r"^api_token could not be verified$"),
+    ],
+)
 async def test_token_not_verified(odd_api, answers, message):
     fake, api = odd_api
     fake.answers.update(answers)
@@ -343,7 +488,9 @@ async def test_token_not_verified(odd_api, answers, message):
 
 async def test_cloudflare_not_reachable(unused_tcp_port):
     async with aiohttp.ClientSession() as http:
-        api = Cloudflare(http, "tok", "acc", "bucket", "default", api=f"http://127.0.0.1:{unused_tcp_port}")
+        api = Cloudflare(
+            http, "tok", "acc", "bucket", "default", api=f"http://127.0.0.1:{unused_tcp_port}"
+        )
         for call in (api.usage(NOW), api.lifecycle_rules(), api.token_expiry()):
             with pytest.raises(CloudflareError, match=f"127.0.0.1:{unused_tcp_port}"):
                 await call
@@ -374,12 +521,15 @@ class OddCore:
         return ws
 
 
-@pytest.mark.parametrize(("core_kwargs", "message", "down"), [
-    ({"greeting": {"type": "hello"}}, r"unexpected greeting", False),
-    ({"greeting": "binary"}, r"websocket: ", False),
-    ({"status": 401}, r"websocket: 401", False),
-    ({"status": 504}, r"Supervisor answers 504", True),
-])
+@pytest.mark.parametrize(
+    ("core_kwargs", "message", "down"),
+    [
+        ({"greeting": {"type": "hello"}}, r"unexpected greeting", False),
+        ({"greeting": "binary"}, r"websocket: ", False),
+        ({"status": 401}, r"websocket: 401", False),
+        ({"status": 504}, r"Supervisor answers 504", True),
+    ],
+)
 async def test_websocket_not_opened(aiohttp_server, core_kwargs, message, down):
     server = await aiohttp_server(OddCore(**core_kwargs).app())
     async with aiohttp.ClientSession() as http:
@@ -411,13 +561,14 @@ async def test_requests_before_the_connection(core):
 
 
 async def test_request_without_an_answer(core, monkeypatch):
-    fake, ha, _, _ = core
+    _fake, ha, _, _ = core
     await ha.connect()
     original = ha._ws.send_json
 
     async def swallow(data, *args, **kwargs):
         if data.get("type") != "get_states":
             await original(data, *args, **kwargs)
+
     monkeypatch.setattr(ha._ws, "send_json", swallow)
     with pytest.raises(HAError, match=r"get_states: no answer in 0 s"):
         await ha.call({"type": "get_states"}, timeout=0.05)
@@ -434,9 +585,15 @@ async def test_history_with_an_end(core, monkeypatch):
     async def spy(data, *args, **kwargs):
         sent.append(data)
         await original(data, *args, **kwargs)
+
     monkeypatch.setattr(ha._ws, "send_json", spy)
-    await ha.history(["a.b"], "2026-10-31T10:00:00+00:00", "2026-10-31T10:00:00.001000+00:00", attributes=False)
-    assert sent[0]["end_time"] == "2026-10-31T10:00:00.001000+00:00" and sent[0]["no_attributes"] is True
+    await ha.history(
+        ["a.b"], "2026-10-31T10:00:00+00:00", "2026-10-31T10:00:00.001000+00:00", attributes=False
+    )
+    assert (
+        sent[0]["end_time"] == "2026-10-31T10:00:00.001000+00:00"
+        and sent[0]["no_attributes"] is True
+    )
     await ha.close()
 
 
@@ -481,11 +638,18 @@ async def test_archive_survives_a_broken_frame(core, tmp_path, monkeypatch):
 
     fake, ha, _, _ = core
     monkeypatch.setattr(app_module, "BACKOFF", (0, 0, 0, 0))
-    archive = Archive(make_config(tmp_path, alarm_panel=""), ha, FakeR2(), None, Queue(tmp_path / "queue"),
-                      State(tmp_path / "state.json"))
+    archive = Archive(
+        make_config(tmp_path, alarm_panel=""),
+        ha,
+        FakeR2(),
+        None,
+        Queue(tmp_path / "queue"),
+        State(tmp_path / "state.json"),
+    )
 
     async def idle():
         await asyncio.Event().wait()
+
     archive.follow_log = archive.follow_requests = idle
     task = asyncio.create_task(archive.ha_loop())
     try:

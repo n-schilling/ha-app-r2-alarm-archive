@@ -12,12 +12,12 @@ not rebuilt: Home Assistant keeps no record the app could read them from.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import contextlib
+from datetime import UTC, date, datetime, time, timedelta
 import json
 import logging
 import time as clock_time
-from collections.abc import Callable
-from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import archive as a
@@ -92,8 +92,16 @@ def iso(moment: datetime) -> str:
 
 
 class Archive:
-    def __init__(self, cfg: Config, ha: HA, r2: R2, cloudflare: Cloudflare | None, queue: Queue,
-                 state: State, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
+    def __init__(
+        self,
+        cfg: Config,
+        ha: HA,
+        r2: R2,
+        cloudflare: Cloudflare | None,
+        queue: Queue,
+        state: State,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self.cfg = cfg
         self.ha = ha
         self.r2 = r2
@@ -103,19 +111,19 @@ class Archive:
         self.now = clock
         self.guard = Guard(enabled=cfg.free_tier_guard)
         self.tz: ZoneInfo | None = None
-        self.language = ""   # Home Assistant's configured language, once known
+        self.language = ""  # Home Assistant's configured language, once known
         self.r2_connected: bool | None = None
         self.ha_connected = False
-        self.upload_error: str | None = None      # the last upload failed with this
-        self.check_error: str | None = None       # R2 answered the last check with this error
+        self.upload_error: str | None = None  # the last upload failed with this
+        self.check_error: str | None = None  # R2 answered the last check with this error
         self.rules_logged: str | None = None
-        self.token_checked = False           # api_token verified at least once
-        self.token_expiry: datetime | None = None   # None: it never expires
-        self.changed = asyncio.Event()       # a status value changed
-        self._wake = asyncio.Event()         # the queue has something new
-        self._ready = asyncio.Event()        # the time zone is known
-        self._restored = asyncio.Event()     # the index is there, or was read from R2
-        self._series: set[asyncio.Task] = set()     # picture series still being taken
+        self.token_checked = False  # api_token verified at least once
+        self.token_expiry: datetime | None = None  # None: it never expires
+        self.changed = asyncio.Event()  # a status value changed
+        self._wake = asyncio.Event()  # the queue has something new
+        self._ready = asyncio.Event()  # the time zone is known
+        self._restored = asyncio.Event()  # the index is there, or was read from R2
+        self._series: set[asyncio.Task] = set()  # picture series still being taken
 
     # --- Status ---------------------------------------------------------------
     def health(self) -> list[Problem]:
@@ -135,8 +143,13 @@ class Archive:
             reasons.append(Problem("quarantine", count=len(set_aside)))
         oldest = self.queue.oldest()
         if oldest is not None and clock_time.time() - oldest > STUCK_AFTER:
-            reasons.append(Problem("waiting", count=len(self.queue),
-                                   minutes=int((clock_time.time() - oldest) // 60)))
+            reasons.append(
+                Problem(
+                    "waiting",
+                    count=len(self.queue),
+                    minutes=int((clock_time.time() - oldest) // 60),
+                )
+            )
         limit = self.guard.limit_reached(asyncio.get_running_loop().time(), utc_month(self.now()))
         if limit:
             reasons.append(Problem("limit"))
@@ -145,7 +158,9 @@ class Archive:
         if self.tz is not None:
             local = self.now().astimezone(self.tz)
             for day in self._summary_days(local.date()):
-                due = datetime.combine(date.fromisoformat(day) + timedelta(days=1), SUMMARY_AT, self.tz)
+                due = datetime.combine(
+                    date.fromisoformat(day) + timedelta(days=1), SUMMARY_AT, self.tz
+                )
                 if local > due + SUMMARY_GRACE:
                     reasons.append(Problem("summary", day=day))
                     break
@@ -164,12 +179,14 @@ class Archive:
             "last_upload": self.state.data["last_upload"],
             "last_summary": self.state.data["last_summary"],
             "free_tier_usage": max(percent.values()) if percent else None,
-            "free_tier_usage/attributes": json.dumps({"percent": percent, "limits": LIMITS,
-                                                      "guard": self.cfg.free_tier_guard}),
+            "free_tier_usage/attributes": json.dumps(
+                {"percent": percent, "limits": LIMITS, "guard": self.cfg.free_tier_guard}
+            ),
             "free_tier_limit": self.guard.limit_reached(loop_now, month),
             "token_expiring": self.token_expiring(),
             "token_expiring/attributes": json.dumps(
-                {"expires_on": iso(self.token_expiry) if self.token_expiry else None}),
+                {"expires_on": iso(self.token_expiry) if self.token_expiry else None}
+            ),
         }
 
     def token_expiring(self) -> bool | None:
@@ -205,7 +222,7 @@ class Archive:
         of uploads, and only then are they taken off the queue: a crash in
         between uploads them again, which R2 answers with 'there already'."""
         failures = 0
-        uploaded: list[Item] = []      # in R2, not yet in the saved state
+        uploaded: list[Item] = []  # in R2, not yet in the saved state
         since = 0.0
         loop = asyncio.get_running_loop()
         try:
@@ -309,7 +326,7 @@ class Archive:
     # --- Home Assistant -----------------------------------------------------------
     async def ha_loop(self) -> None:
         failures = 0
-        away: datetime | None = None   # since when Home Assistant is gone
+        away: datetime | None = None  # since when Home Assistant is gone
         warned = False
         while True:
             try:
@@ -331,8 +348,11 @@ class Archive:
                 if away is None:
                     LOGGER.info("Connected to Home Assistant, time zone %s", self.tz.key)
                 else:
-                    LOGGER.info("Connected to Home Assistant again after %s, time zone %s",
-                                duration(self.now() - away), self.tz.key)
+                    LOGGER.info(
+                        "Connected to Home Assistant again after %s, time zone %s",
+                        duration(self.now() - away),
+                        self.tz.key,
+                    )
                 away, warned = None, False
                 async with asyncio.TaskGroup() as tasks:
                     tasks.create_task(self.follow_log())
@@ -348,16 +368,19 @@ class Archive:
                 elif away is None:
                     LOGGER.info("Home Assistant %s; connecting again when it is back", err)
                 elif not warned and self.now() - away >= HA_AWAY_WARN:
-                    LOGGER.warning("Home Assistant still away after %s: %s",
-                                   duration(self.now() - away), err)
+                    LOGGER.warning(
+                        "Home Assistant still away after %s: %s", duration(self.now() - away), err
+                    )
                     warned = True
                 if away is None:
                     away = self.now()
             except* Exception as group:
                 # A fault of this app while following Home Assistant: log it and
                 # connect again, archiving and the upload go on meanwhile
-                LOGGER.error("Following Home Assistant failed; connecting again",
-                             exc_info=group.exceptions[0])
+                LOGGER.error(
+                    "Following Home Assistant failed; connecting again",
+                    exc_info=group.exceptions[0],
+                )
             finally:
                 if self.ha_connected:
                     self.ha_connected = False
@@ -370,8 +393,11 @@ class Archive:
         # With a fresh index first learn what the bucket holds, so nothing is sent twice
         await self._restored.wait()
         cursor = self.state.data["log_cursor"]
-        start = (datetime.fromtimestamp(cursor - 1, UTC) if cursor is not None
-                 else self.now() - timedelta(days=FIRST_START_DAYS))
+        start = (
+            datetime.fromtimestamp(cursor - 1, UTC)
+            if cursor is not None
+            else self.now() - timedelta(days=FIRST_START_DAYS)
+        )
         LOGGER.info("Reading the log of %s from %s", self.cfg.log_entity, iso(start))
         async for event in self.ha.logbook(self.cfg.log_entity, iso(start)):
             newest = self.state.data["log_cursor"]
@@ -403,8 +429,14 @@ class Archive:
                 continue
             moment = datetime.fromisoformat(new["last_changed"])
             if new["state"] in self.cfg.snapshot_states:
-                await self.snapshot(moment, old.get("state"), new["state"], new.get("attributes") or {},
-                                    (new.get("context") or {}).get("user_id"), reconstructed=False)
+                await self.snapshot(
+                    moment,
+                    old.get("state"),
+                    new["state"],
+                    new.get("attributes") or {},
+                    (new.get("context") or {}).get("user_id"),
+                    reconstructed=False,
+                )
             self._panel_cursor(moment)
 
     def _panel_cursor(self, moment: datetime) -> None:
@@ -430,8 +462,9 @@ class Archive:
             moment = datetime.fromtimestamp(float(record.get("lc") or record["lu"]), UTC)
             if state in self.cfg.snapshot_states:
                 LOGGER.info("Rebuilding the snapshot of %s at %s", state, iso(moment))
-                await self.snapshot(moment, previous, state, record.get("a") or {}, None,
-                                    reconstructed=True)
+                await self.snapshot(
+                    moment, previous, state, record.get("a") or {}, None, reconstructed=True
+                )
             self._panel_cursor(moment)
             previous = state
 
@@ -443,11 +476,17 @@ class Archive:
             data = event.get("data") or {}
             try:
                 moment = datetime.fromisoformat(event["time_fired"])
-            except (KeyError, TypeError, ValueError):
+            except KeyError, TypeError, ValueError:
                 moment = self.now()
-            await self.snapshot(moment, None, a.REQUEST, {}, (event.get("context") or {}).get("user_id"),
-                                reconstructed=False, reason=a.request_reason(
-                                    data.get("reason") if isinstance(data, dict) else None))
+            await self.snapshot(
+                moment,
+                None,
+                a.REQUEST,
+                {},
+                (event.get("context") or {}).get("user_id"),
+                reconstructed=False,
+                reason=a.request_reason(data.get("reason") if isinstance(data, dict) else None),
+            )
 
     async def _entities(self, states: list[dict]) -> list[str]:
         if self.cfg.snapshot_all_entities:
@@ -465,8 +504,16 @@ class Archive:
                 todo += [(m, depth + 1) for m in members if isinstance(m, str)]
         return found
 
-    async def snapshot(self, moment: datetime, old: str | None, new: str, attributes: dict,
-                       user_id: str | None, reconstructed: bool, reason: str | None = None) -> None:
+    async def snapshot(
+        self,
+        moment: datetime,
+        old: str | None,
+        new: str,
+        attributes: dict,
+        user_id: str | None,
+        reconstructed: bool,
+        reason: str | None = None,
+    ) -> None:
         """A snapshot of the panel's change to `new`, or with `new` = request
         one an automation asked for: then `old` and `attributes` come from the
         panel as it is, and every camera gives pictures."""
@@ -492,28 +539,45 @@ class Archive:
             raise
         entities = await self._entities(current)
         if requested:
-            panel = next((s for s in current if s["entity_id"] == self.cfg.alarm_panel), None) \
-                if self.cfg.alarm_panel else None
+            panel = (
+                next((s for s in current if s["entity_id"] == self.cfg.alarm_panel), None)
+                if self.cfg.alarm_panel
+                else None
+            )
             old = panel.get("state") if panel else None
             attributes = (panel or {}).get("attributes") or {}
         attributes = a.without_secrets(attributes)
         if reconstructed:
-            history = await self.ha.history(entities, iso(moment), iso(moment + timedelta(milliseconds=1)))
+            history = await self.ha.history(
+                entities, iso(moment), iso(moment + timedelta(milliseconds=1))
+            )
             states = []
             for entity in entities:
                 first = (history.get(entity) or [None])[0]
                 if first:
                     changed = first.get("lc") or first.get("lu")
-                    states.append({"entity_id": entity, "state": first.get("s"),
-                                   "attributes": a.without_secrets(first.get("a") or {}),
-                                   "last_changed": iso(datetime.fromtimestamp(float(changed), UTC))
-                                   if changed else None})
+                    states.append(
+                        {
+                            "entity_id": entity,
+                            "state": first.get("s"),
+                            "attributes": a.without_secrets(first.get("a") or {}),
+                            "last_changed": iso(datetime.fromtimestamp(float(changed), UTC))
+                            if changed
+                            else None,
+                        }
+                    )
         else:
             wanted = set(entities)
-            states = [{"entity_id": s["entity_id"], "state": s.get("state"),
-                       "attributes": a.without_secrets(s.get("attributes") or {}),
-                       "last_changed": s.get("last_changed")}
-                      for s in current if s["entity_id"] in wanted]
+            states = [
+                {
+                    "entity_id": s["entity_id"],
+                    "state": s.get("state"),
+                    "attributes": a.without_secrets(s.get("attributes") or {}),
+                    "last_changed": s.get("last_changed"),
+                }
+                for s in current
+                if s["entity_id"] in wanted
+            ]
         pictures: dict[str, str | None] = {}
         series: dict[str, list[str]] = {}
         shots = await taking
@@ -528,23 +592,52 @@ class Archive:
             self._enqueue(folder + name, "snapshots", day, picture, "image/jpeg")
             pictures[camera] = name
             if self.cfg.camera_pictures > 1:
-                series[camera] = [name] + [a.camera_file(camera, n) for n in range(2, self.cfg.camera_pictures + 1)]
-        self._enqueue(folder + "zustand.json.gz", "snapshots", day,
-                      a.states_body(moment, states, reconstructed), "application/gzip")
-        self._enqueue(folder + "meta.json", "snapshots", day,
-                      a.meta_body(moment, self.cfg.alarm_panel, old, new, attributes, user_id,
-                                  pictures, reconstructed, series, reason), "application/json")
+                series[camera] = [name] + [
+                    a.camera_file(camera, n) for n in range(2, self.cfg.camera_pictures + 1)
+                ]
+        self._enqueue(
+            folder + "zustand.json.gz",
+            "snapshots",
+            day,
+            a.states_body(moment, states, reconstructed),
+            "application/gzip",
+        )
+        self._enqueue(
+            folder + "meta.json",
+            "snapshots",
+            day,
+            a.meta_body(
+                moment,
+                self.cfg.alarm_panel,
+                old,
+                new,
+                attributes,
+                user_id,
+                pictures,
+                reconstructed,
+                series,
+                reason,
+            ),
+            "application/json",
+        )
         if series:
             # The rest of the series after the meta file: a restart loses only those pictures
             task = asyncio.create_task(self._take_series(folder, day, series))
             self._series.add(task)
             task.add_done_callback(self._series_done)
-        LOGGER.info("Snapshot %s queued (%d states, %d pictures)%s", folder, len(states),
-                    sum(1 for p in pictures.values() if p), f": {reason}" if reason else "")
+        LOGGER.info(
+            "Snapshot %s queued (%d states, %d pictures)%s",
+            folder,
+            len(states),
+            sum(1 for p in pictures.values() if p),
+            f": {reason}" if reason else "",
+        )
 
     async def _pictures(self, cameras: list[str]) -> dict[str, bytes | HAError]:
         """One picture of each camera, taken at the same time."""
-        results = await asyncio.gather(*(self.ha.camera(c) for c in cameras), return_exceptions=True)
+        results = await asyncio.gather(
+            *(self.ha.camera(c) for c in cameras), return_exceptions=True
+        )
         out: dict[str, bytes | HAError] = {}
         for camera, result in zip(cameras, results, strict=True):
             if isinstance(result, BaseException) and not isinstance(result, HAError):
@@ -583,7 +676,9 @@ class Archive:
             return
         failures = 0
         while True:
-            if not self.guard.allows(asyncio.get_running_loop().time(), utc_month(self.now()), class_a=3):
+            if not self.guard.allows(
+                asyncio.get_running_loop().time(), utc_month(self.now()), class_a=3
+            ):
                 await asyncio.sleep(60)
                 continue
             try:
@@ -611,18 +706,29 @@ class Archive:
             if parsed := a.summary_part(key):
                 day, part = parsed
                 keys = data["uploaded"].get(day, [])
-                folders = {k.rsplit("/", 1)[0] + "/" for k in keys if k.startswith(a.PREFIX["snapshots"])}
-                done = data["summaries"].get(day) or {"covered": sorted(set(keys) | folders), "files": 0}
+                folders = {
+                    k.rsplit("/", 1)[0] + "/" for k in keys if k.startswith(a.PREFIX["snapshots"])
+                }
+                done = data["summaries"].get(day) or {
+                    "covered": sorted(set(keys) | folders),
+                    "files": 0,
+                }
                 self.state.set_summary(day, done["covered"], max(done["files"], part + 1))
             else:
                 foreign += 1
         if foreign:
-            LOGGER.warning("Index: %d keys in the bucket are not the app's and were left out", foreign)
+            LOGGER.warning(
+                "Index: %d keys in the bucket are not the app's and were left out", foreign
+            )
         self.state.save()
         if found["log"] or found["snapshots"] or found["summaries"]:
-            LOGGER.info("Index read from R2: %d log entries, %d snapshot files, %d summaries of %d days",
-                        len(found["log"]), len(found["snapshots"]), len(found["summaries"]),
-                        len(set(data["uploaded"]) | set(data["summaries"])))
+            LOGGER.info(
+                "Index read from R2: %d log entries, %d snapshot files, %d summaries of %d days",
+                len(found["log"]),
+                len(found["snapshots"]),
+                len(found["summaries"]),
+                len(set(data["uploaded"]) | set(data["summaries"])),
+            )
         self._restored.set()
         self._changed()
 
@@ -661,7 +767,8 @@ class Archive:
         figure no longer counts."""
         now = self.now()
         next_month = (now.replace(day=28) + timedelta(days=4)).replace(
-            day=1, hour=0, minute=0, second=0, microsecond=0)
+            day=1, hour=0, minute=0, second=0, microsecond=0
+        )
         return max(1.0, min(USAGE_INTERVAL, (next_month - now).total_seconds() + 5))
 
     async def token_loop(self) -> None:
@@ -689,8 +796,9 @@ class Archive:
             return
         while True:
             try:
-                text = a.describe_rules(await self.cloudflare.lifecycle_rules(),
-                                        await self.cloudflare.lock_rules())
+                text = a.describe_rules(
+                    await self.cloudflare.lifecycle_rules(), await self.cloudflare.lock_rules()
+                )
             except CloudflareError as err:
                 text = f"not read ({err})"
             if text != self.rules_logged:
@@ -710,7 +818,11 @@ class Archive:
                 day += timedelta(days=1)
         days |= {d for d in self.state.data["uploaded"] if date.fromisoformat(d) < today}
         waiting = self.queue.days()
-        return [day for day in sorted(days) if day not in waiting and not self.state.summary_complete(day)]
+        return [
+            day
+            for day in sorted(days)
+            if day not in waiting and not self.state.summary_complete(day)
+        ]
 
     async def summary_loop(self) -> None:
         await self._ready.wait()
@@ -719,7 +831,9 @@ class Archive:
             local = self.now().astimezone(self.tz)
             today = local.date()
             for day in self._summary_days(today):
-                after = datetime.combine(date.fromisoformat(day) + timedelta(days=1), SUMMARY_AT, self.tz)
+                after = datetime.combine(
+                    date.fromisoformat(day) + timedelta(days=1), SUMMARY_AT, self.tz
+                )
                 if local < after:
                     continue
                 try:
@@ -749,8 +863,13 @@ class Archive:
         covered = set(done["covered"])
         new_logs = [k for k in log_keys if k not in covered]
         new_folders = sorted({k.rsplit("/", 1)[0] + "/" for k in snapshot_keys} - covered)
-        all_covered = sorted(covered | set(log_keys) | set(snapshot_keys) | set(new_folders)
-                             | set(self.state.data["uploaded"].get(day, [])))
+        all_covered = sorted(
+            covered
+            | set(log_keys)
+            | set(snapshot_keys)
+            | set(new_folders)
+            | set(self.state.data["uploaded"].get(day, []))
+        )
         if done["files"] and not new_logs and not new_folders:
             self.state.set_summary(day, all_covered, done["files"])
             self.state.save()
@@ -764,11 +883,13 @@ class Archive:
             body = a.summary_text(day, entries, new_folders, self.tz, part, self.now())
             if not self.guard.allows(loop.time(), month, class_a=1, storage=len(body)):
                 return False
-            created = await self.r2.put_once(a.summary_key(day, part), body, "text/plain; charset=utf-8")
+            created = await self.r2.put_once(
+                a.summary_key(day, part), body, "text/plain; charset=utf-8"
+            )
             self.guard.count(class_a=1, storage=len(body) if created else 0)
             if created:
                 break
-            part += 1      # the file is there already, e.g. after /data was lost
+            part += 1  # the file is there already, e.g. after /data was lost
         self.state.set_summary(day, all_covered, part + 1)
         self.state.data["last_summary"] = iso(self.now())
         self.state.save()

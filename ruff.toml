@@ -1,2 +1,20 @@
+# target-version: the Python of the app's image
+target-version = "py315"
+line-length = 100
+
 [lint]
-select = ["F", "E9", "B", "UP"]
+select = ["F", "E9", "B", "UP", "I", "ASYNC", "SIM", "RUF"]
+ignore = ["RUF012"]
+# Texts of the page and the documents use the dash and the minus sign on purpose
+allowed-confusables = ["–", "−"]
+
+[lint.per-file-ignores]
+# Tests and helper scripts wait by polling, with their own time limit, and may block
+"{tests,scripts}/**" = ["ASYNC109", "ASYNC110", "ASYNC240"]
+
+[lint.isort]
+force-sort-within-sections = true
+known-first-party = ["r2_archive", "conftest", "fakes"]
+combine-as-imports = true
+split-on-trailing-comma = false
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]

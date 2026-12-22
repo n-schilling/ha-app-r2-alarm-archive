@@ -1,12 +1,12 @@
 """Signature V4 against AWS's published examples, and the client against a
 small fake of the S3 API."""
 
-import hashlib
 from datetime import UTC, datetime
+import hashlib
 
 import aiohttp
-import pytest
 from aiohttp import web
+import pytest
 
 from r2_archive.r2 import EMPTY_SHA256, R2, R2AuthError, R2Error, endpoint, query_string, sign
 
@@ -21,8 +21,18 @@ def signature(headers):
 
 def test_get_object_example():
     """docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-header-based-auth.html, GET Object"""
-    headers = sign("GET", "examplebucket.s3.amazonaws.com", "/test.txt", {}, {"Range": "bytes=0-9"},
-                   EMPTY_SHA256, ACCESS, SECRET, WHEN, region="us-east-1")
+    headers = sign(
+        "GET",
+        "examplebucket.s3.amazonaws.com",
+        "/test.txt",
+        {},
+        {"Range": "bytes=0-9"},
+        EMPTY_SHA256,
+        ACCESS,
+        SECRET,
+        WHEN,
+        region="us-east-1",
+    )
     assert "SignedHeaders=host;range;x-amz-content-sha256;x-amz-date" in headers["authorization"]
     assert signature(headers) == "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
     assert "host" not in headers
@@ -30,16 +40,28 @@ def test_get_object_example():
 
 def test_list_objects_example():
     """Same page, GET Bucket (List Objects): the query is part of the signature."""
-    headers = sign("GET", "examplebucket.s3.amazonaws.com", "/", {"max-keys": "2", "prefix": "J"}, {},
-                   EMPTY_SHA256, ACCESS, SECRET, WHEN, region="us-east-1")
+    headers = sign(
+        "GET",
+        "examplebucket.s3.amazonaws.com",
+        "/",
+        {"max-keys": "2", "prefix": "J"},
+        {},
+        EMPTY_SHA256,
+        ACCESS,
+        SECRET,
+        WHEN,
+        region="us-east-1",
+    )
     assert signature(headers) == "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
 
 
 def test_endpoint_and_query():
     assert endpoint("abc", "default") == "https://abc.r2.cloudflarestorage.com"
     assert endpoint("abc", "eu") == "https://abc.eu.r2.cloudflarestorage.com"
-    assert query_string({"prefix": "protokoll/2026/", "list-type": "2"}) == \
-        "list-type=2&prefix=protokoll%2F2026%2F"
+    assert (
+        query_string({"prefix": "protokoll/2026/", "list-type": "2"})
+        == "list-type=2&prefix=protokoll%2F2026%2F"
+    )
 
 
 class FakeS3:
@@ -65,13 +87,19 @@ class FakeS3:
         self.check(request, body)
         if request.method == "PUT":
             if key in self.locked:
-                return web.Response(status=409, text="<Error><Code>ObjectLockedByBucketPolicy</Code></Error>")
+                return web.Response(
+                    status=409, text="<Error><Code>ObjectLockedByBucketPolicy</Code></Error>"
+                )
             if request.headers.get("if-none-match") == "*" and key in self.objects:
-                return web.Response(status=412, text="<Error><Code>PreconditionFailed</Code></Error>")
+                return web.Response(
+                    status=412, text="<Error><Code>PreconditionFailed</Code></Error>"
+                )
             self.objects[key] = body
             return web.Response(status=200)
         if key not in self.objects:
-            return web.Response(status=404, text="<Error><Code>NoSuchKey</Code><Message>gone</Message></Error>")
+            return web.Response(
+                status=404, text="<Error><Code>NoSuchKey</Code><Message>gone</Message></Error>"
+            )
         return web.Response(body=self.objects[key])
 
     async def bucket(self, request):
@@ -82,13 +110,19 @@ class FakeS3:
         prefix = request.query.get("prefix", "")
         keys = sorted(k for k in self.objects if k.startswith(prefix))
         start = int(request.query.get("continuation-token", "0"))
-        chunk = keys[start:start + self.page]
+        chunk = keys[start : start + self.page]
         truncated = start + self.page < len(keys)
         ns = "http://s3.amazonaws.com/doc/2006-03-01/"
-        xml = (f'<ListBucketResult xmlns="{ns}"><IsTruncated>{str(truncated).lower()}</IsTruncated>'
-               + "".join(f"<Contents><Key>{k}</Key></Contents>" for k in chunk)
-               + (f"<NextContinuationToken>{start + self.page}</NextContinuationToken>" if truncated else "")
-               + "</ListBucketResult>")
+        xml = (
+            f'<ListBucketResult xmlns="{ns}"><IsTruncated>{str(truncated).lower()}</IsTruncated>'
+            + "".join(f"<Contents><Key>{k}</Key></Contents>" for k in chunk)
+            + (
+                f"<NextContinuationToken>{start + self.page}</NextContinuationToken>"
+                if truncated
+                else ""
+            )
+            + "</ListBucketResult>"
+        )
         return web.Response(text=xml, content_type="application/xml")
 
 
@@ -131,11 +165,14 @@ async def test_get_and_list_pages(s3):
 async def test_auth_error(s3, monkeypatch):
     _, client = s3
     import r2_archive.r2 as module
+
     original = module.sign
 
     def bad(*args, **kwargs):
         headers = original(*args, **kwargs)
-        headers["authorization"] = headers["authorization"].rsplit("Signature=", 1)[0] + "Signature=bad"
+        headers["authorization"] = (
+            headers["authorization"].rsplit("Signature=", 1)[0] + "Signature=bad"
+        )
         return headers
 
     monkeypatch.setattr(module, "sign", bad)
@@ -156,8 +193,10 @@ async def test_unreachable():
 async def test_unreadable_list_answer(aiohttp_server):
     """A 200 without XML (cut off, an error page in between) is an R2 error,
     which the callers retry, not a crash."""
+
     async def gateway(request):
         return web.Response(text="<html>gateway", content_type="text/html")
+
     app = web.Application()
     app.router.add_get("/{bucket}", gateway)
     server = await aiohttp_server(app)

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
 import re
 import urllib.request
-from dataclasses import dataclass
-from pathlib import Path
 
 from .archive import PANEL_STATES
 
@@ -26,7 +26,7 @@ class ConfigError(Exception):
 class Config:
     account_id: str
     bucket: str
-    jurisdiction: str              # "default" or "eu"
+    jurisdiction: str  # "default" or "eu"
     access_key_id: str
     secret_access_key: str
     api_token: str | None
@@ -37,10 +37,10 @@ class Config:
     snapshot_entities: tuple[str, ...]
     snapshot_all_entities: bool
     cameras: tuple[str, ...]
-    camera_states: tuple[str, ...]     # snapshots that also get pictures
-    camera_pictures: int               # pictures per camera and snapshot, a series
-    camera_interval: int               # seconds between the pictures of a series
-    r2_check_interval: int             # minutes between checks of the R2 connection
+    camera_states: tuple[str, ...]  # snapshots that also get pictures
+    camera_pictures: int  # pictures per camera and snapshot, a series
+    camera_interval: int  # seconds between the pictures of a series
+    r2_check_interval: int  # minutes between checks of the R2 connection
     # The broker from the options; None: ask the Supervisor (see supervisor_mqtt)
     mqtt: dict | None
     discovery_prefix: str
@@ -56,16 +56,23 @@ def supervisor_mqtt() -> dict:
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not token:
         raise BrokerUnavailable("no MQTT broker set and no Supervisor to ask for one")
-    req = urllib.request.Request("http://supervisor/services/mqtt",
-                                 headers={"Authorization": f"Bearer {token}"})
+    req = urllib.request.Request(
+        "http://supervisor/services/mqtt", headers={"Authorization": f"Bearer {token}"}
+    )
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.load(resp)["data"]
     except (OSError, ValueError, KeyError) as err:
-        raise BrokerUnavailable(f"no MQTT broker available from the Supervisor ({err}); "
-                                "install the Mosquitto broker app or set mqtt_host") from err
-    return {"host": data["host"], "port": int(data.get("port") or 1883),
-            "username": data.get("username") or None, "password": data.get("password") or None}
+        raise BrokerUnavailable(
+            f"no MQTT broker available from the Supervisor ({err}); "
+            "install the Mosquitto broker app or set mqtt_host"
+        ) from err
+    return {
+        "host": data["host"],
+        "port": int(data.get("port") or 1883),
+        "username": data.get("username") or None,
+        "password": data.get("password") or None,
+    }
 
 
 def _entities(name: str, raw: object) -> tuple[str, ...]:
@@ -91,8 +98,11 @@ def load(path: Path = OPTIONS) -> Config:
     except (OSError, ValueError) as err:
         raise ConfigError(f"{path} not readable: {err}") from err
 
-    missing = [k for k in ("account_id", "bucket", "access_key_id", "secret_access_key",
-                           "log_entity") if not str(opts.get(k) or "").strip()]
+    missing = [
+        k
+        for k in ("account_id", "bucket", "access_key_id", "secret_access_key", "log_entity")
+        if not str(opts.get(k) or "").strip()
+    ]
     if missing:
         raise ConfigError(f"set {', '.join(missing)} on the app's Configuration tab")
     account_id = str(opts["account_id"]).strip().lower()
@@ -116,8 +126,10 @@ def load(path: Path = OPTIONS) -> Config:
         raise ConfigError(f"cameras: {', '.join(bad)} is no camera entity")
     camera_states = tuple(opts.get("camera_states") or ())
     if bad := [s for s in camera_states if s not in states]:
-        raise ConfigError(f"camera_states: {', '.join(bad)} is not in snapshot_states; "
-                          "pictures are taken only with a snapshot")
+        raise ConfigError(
+            f"camera_states: {', '.join(bad)} is not in snapshot_states; "
+            "pictures are taken only with a snapshot"
+        )
     camera_pictures = _number("camera_pictures", opts.get("camera_pictures", 1), 1, 10)
     camera_interval = _number("camera_interval", opts.get("camera_interval", 10), 1, 60)
     r2_check_interval = _number("r2_check_interval", opts.get("r2_check_interval", 15), 1, 1440)
@@ -125,14 +137,19 @@ def load(path: Path = OPTIONS) -> Config:
     api_token = str(opts.get("api_token") or "").strip() or None
     guard = bool(opts.get("free_tier_guard", True))
     if guard and not api_token:
-        raise ConfigError("free_tier_guard needs api_token (Account Analytics Read and "
-                          "Workers R2 Storage Read); or turn the guard off")
+        raise ConfigError(
+            "free_tier_guard needs api_token (Account Analytics Read and "
+            "Workers R2 Storage Read); or turn the guard off"
+        )
 
     mqtt = None
     if opts.get("mqtt_host"):
-        mqtt = {"host": str(opts["mqtt_host"]), "port": int(opts.get("mqtt_port") or 1883),
-                "username": opts.get("mqtt_username") or None,
-                "password": opts.get("mqtt_password") or None}
+        mqtt = {
+            "host": str(opts["mqtt_host"]),
+            "port": int(opts.get("mqtt_port") or 1883),
+            "username": opts.get("mqtt_username") or None,
+            "password": opts.get("mqtt_password") or None,
+        }
 
     return Config(
         account_id=account_id,

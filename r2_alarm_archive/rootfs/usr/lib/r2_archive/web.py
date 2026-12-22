@@ -29,19 +29,19 @@ import base64
 import calendar
 import contextlib
 import contextvars
+from datetime import UTC, date, datetime
 import gzip
 import hashlib
 import html
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import tempfile
 import time
-import zipfile
-from datetime import UTC, date, datetime
-from pathlib import Path
 from urllib.parse import quote
+import zipfile
 
 from aiohttp import web
 
@@ -52,7 +52,7 @@ from .store import write_atomic
 
 LOGGER = logging.getLogger(__name__)
 
-PORT = 8099              # the Supervisor's default ingress port
+PORT = 8099  # the Supervisor's default ingress port
 # The Supervisor's ingress proxy; nothing else may talk to the page
 INGRESS_PEER = "172.30.32.2"
 CACHE_BYTES = 200 * 10**6
@@ -60,93 +60,241 @@ CACHE_BYTES = 200 * 10**6
 APP_NAME = "R2 Alarm Archive"
 # Reads from R2 at the same time for a ZIP export
 EXPORT_READS = 4
-CONTENT_TYPES = {".json": "application/json", ".jpg": "image/jpeg", ".gz": "application/gzip",
-                 ".txt": "text/plain; charset=utf-8"}
+CONTENT_TYPES = {
+    ".json": "application/json",
+    ".jpg": "image/jpeg",
+    ".gz": "application/gzip",
+    ".txt": "text/plain; charset=utf-8",
+}
 
 TEXT = {
     "en": {
-        "overview": "Overview", "details": "Details", "queue": "Queue",
-        "menu": "Menu", "settings": "Settings", "back": "Back", "refresh": "Refresh", "as_of": "As of {}",
-        "status": "Status", "working": "Archiving works", "broken": "Archiving does not work",
-        "r2": "R2 connection", "reachable": "reachable",
-        "unreachable": "not reachable", "unknown": "not used since the start", "waiting": "Waiting objects",
-        "last_upload": "Last upload", "last_summary": "Last summary", "free_tier": "Free tier (whole account)",
-        "account": "Account", "bucket": "This bucket", "free": "Free tier",
-        "guard_limit": "Guard stops at", "month_end": "End of month (projected)", "storage": "Storage",
-        "class_a": "Writes (Class A)", "class_b": "Reads (Class B)", "growth": "Storage growth",
-        "per_day": "per day", "days_left": "Guard limit reached in", "days_unit": "days", "never": "not in sight",
-        "no_figure": "No usage figure from Cloudflare yet.", "guard_off": "The free tier guard is off.",
-        "day": "Day", "days": "days", "entries": "Entries",
-        "log": "Log", "snapshots": "Snapshots", "alarms": "Alarms", "summary": "Summary",
-        "summaries": "Summaries", "none": "none", "time": "Time", "message": "Message",
-        "pictures": "Pictures", "states": "States", "entity": "Entity", "state": "State",
-        "changed": "Changed", "from_to": "Change", "reconstructed": "Rebuilt from the recorder",
-        "missing": "Missing pictures", "download": "Download", "files": "Files", "empty_queue": "Nothing waits.",
-        "object": "Object", "kind": "Kind", "size": "Size", "age": "Waiting since",
+        "overview": "Overview",
+        "details": "Details",
+        "queue": "Queue",
+        "menu": "Menu",
+        "settings": "Settings",
+        "back": "Back",
+        "refresh": "Refresh",
+        "as_of": "As of {}",
+        "status": "Status",
+        "working": "Archiving works",
+        "broken": "Archiving does not work",
+        "r2": "R2 connection",
+        "reachable": "reachable",
+        "unreachable": "not reachable",
+        "unknown": "not used since the start",
+        "waiting": "Waiting objects",
+        "last_upload": "Last upload",
+        "last_summary": "Last summary",
+        "free_tier": "Free tier (whole account)",
+        "account": "Account",
+        "bucket": "This bucket",
+        "free": "Free tier",
+        "guard_limit": "Guard stops at",
+        "month_end": "End of month (projected)",
+        "storage": "Storage",
+        "class_a": "Writes (Class A)",
+        "class_b": "Reads (Class B)",
+        "growth": "Storage growth",
+        "per_day": "per day",
+        "days_left": "Guard limit reached in",
+        "days_unit": "days",
+        "never": "not in sight",
+        "no_figure": "No usage figure from Cloudflare yet.",
+        "guard_off": "The free tier guard is off.",
+        "day": "Day",
+        "days": "days",
+        "entries": "Entries",
+        "log": "Log",
+        "snapshots": "Snapshots",
+        "alarms": "Alarms",
+        "summary": "Summary",
+        "summaries": "Summaries",
+        "none": "none",
+        "time": "Time",
+        "message": "Message",
+        "pictures": "Pictures",
+        "states": "States",
+        "entity": "Entity",
+        "state": "State",
+        "changed": "Changed",
+        "from_to": "Change",
+        "reconstructed": "Rebuilt from the recorder",
+        "missing": "Missing pictures",
+        "download": "Download",
+        "files": "Files",
+        "empty_queue": "Nothing waits.",
+        "object": "Object",
+        "kind": "Kind",
+        "size": "Size",
+        "age": "Waiting since",
         "cached_only": "The free tier limit is reached: only what was read before is shown.",
-        "not_cached": "(not in the cache)", "user": "User", "no_days": "Nothing archived yet.",
-        "problems": "Problems", "file": "File", "token": "API token expires",
-        "token_never": "never", "token_unknown": "not checked yet", "in_days": "in {} days",
-        "export_day": "Download the day as ZIP", "export_month": "Download the month as ZIP",
-        "only_alarms": "Only days with an alarm", "no_alarm_days": "No day with an alarm.",
+        "not_cached": "(not in the cache)",
+        "user": "User",
+        "no_days": "Nothing archived yet.",
+        "problems": "Problems",
+        "file": "File",
+        "token": "API token expires",
+        "token_never": "never",
+        "token_unknown": "not checked yet",
+        "in_days": "in {} days",
+        "export_day": "Download the day as ZIP",
+        "export_month": "Download the month as ZIP",
+        "only_alarms": "Only days with an alarm",
+        "no_alarm_days": "No day with an alarm.",
         "quarantine": "Quarantine",
         "quarantine_info": "Queue entries the app could not read. They lie in {} (reachable e.g. with Samba or "
-                           "an editor app); the problem goes once they are deleted.",
-        "moved": "Set aside", "missing_files": "Missing files", "reason": "Reason",
+        "an editor app); the problem goes once they are deleted.",
+        "moved": "Set aside",
+        "missing_files": "Missing files",
+        "reason": "Reason",
     },
     "de": {
-        "overview": "Übersicht", "details": "Detailansicht", "queue": "Warteschlange",
-        "menu": "Menü", "settings": "Einstellungen", "back": "Zurück", "refresh": "Aktualisieren", "as_of": "Stand {}",
-        "status": "Status", "working": "Archivierung läuft", "broken": "Archivierung gestört",
-        "r2": "R2-Verbindung", "reachable": "erreichbar",
-        "unreachable": "nicht erreichbar", "unknown": "seit dem Start noch nicht benutzt", "waiting": "Wartende Objekte",
-        "last_upload": "Letzter Upload", "last_summary": "Letzte Zusammenfassung",
-        "free_tier": "Free-Tier (ganzes Konto)", "account": "Konto", "bucket": "Dieser Bucket",
-        "free": "Free-Tier", "guard_limit": "Wächter stoppt bei", "month_end": "Monatsende (hochgerechnet)",
-        "storage": "Speicher", "class_a": "Schreiben (Class A)", "class_b": "Lesen (Class B)",
-        "growth": "Speicherzuwachs", "per_day": "pro Tag", "days_left": "Wächter-Grenze erreicht in",
+        "overview": "Übersicht",
+        "details": "Detailansicht",
+        "queue": "Warteschlange",
+        "menu": "Menü",
+        "settings": "Einstellungen",
+        "back": "Zurück",
+        "refresh": "Aktualisieren",
+        "as_of": "Stand {}",
+        "status": "Status",
+        "working": "Archivierung läuft",
+        "broken": "Archivierung gestört",
+        "r2": "R2-Verbindung",
+        "reachable": "erreichbar",
+        "unreachable": "nicht erreichbar",
+        "unknown": "seit dem Start noch nicht benutzt",
+        "waiting": "Wartende Objekte",
+        "last_upload": "Letzter Upload",
+        "last_summary": "Letzte Zusammenfassung",
+        "free_tier": "Free-Tier (ganzes Konto)",
+        "account": "Konto",
+        "bucket": "Dieser Bucket",
+        "free": "Free-Tier",
+        "guard_limit": "Wächter stoppt bei",
+        "month_end": "Monatsende (hochgerechnet)",
+        "storage": "Speicher",
+        "class_a": "Schreiben (Class A)",
+        "class_b": "Lesen (Class B)",
+        "growth": "Speicherzuwachs",
+        "per_day": "pro Tag",
+        "days_left": "Wächter-Grenze erreicht in",
         "days_unit": "Tagen",
-        "never": "nicht absehbar", "no_figure": "Noch keine Verbrauchszahl von Cloudflare.",
-        "guard_off": "Der Free-Tier-Wächter ist aus.", "day": "Tag", "days": "Tage", "entries": "Einträge",
-        "log": "Protokoll", "snapshots": "Snapshots", "alarms": "Alarme", "summary": "Zusammenfassung",
-        "summaries": "Zusammenfassungen", "none": "keine", "time": "Zeit", "message": "Meldung",
-        "pictures": "Bilder", "states": "Zustände", "entity": "Entität",
-        "state": "Zustand", "changed": "Geändert", "from_to": "Wechsel",
-        "reconstructed": "Aus dem Recorder nachgebaut", "missing": "Fehlende Bilder",
-        "download": "Herunterladen", "files": "Dateien", "empty_queue": "Nichts wartet.", "object": "Objekt",
-        "kind": "Art", "size": "Größe", "age": "Wartet seit",
+        "never": "nicht absehbar",
+        "no_figure": "Noch keine Verbrauchszahl von Cloudflare.",
+        "guard_off": "Der Free-Tier-Wächter ist aus.",
+        "day": "Tag",
+        "days": "Tage",
+        "entries": "Einträge",
+        "log": "Protokoll",
+        "snapshots": "Snapshots",
+        "alarms": "Alarme",
+        "summary": "Zusammenfassung",
+        "summaries": "Zusammenfassungen",
+        "none": "keine",
+        "time": "Zeit",
+        "message": "Meldung",
+        "pictures": "Bilder",
+        "states": "Zustände",
+        "entity": "Entität",
+        "state": "Zustand",
+        "changed": "Geändert",
+        "from_to": "Wechsel",
+        "reconstructed": "Aus dem Recorder nachgebaut",
+        "missing": "Fehlende Bilder",
+        "download": "Herunterladen",
+        "files": "Dateien",
+        "empty_queue": "Nichts wartet.",
+        "object": "Objekt",
+        "kind": "Art",
+        "size": "Größe",
+        "age": "Wartet seit",
         "cached_only": "Die Free-Tier-Grenze ist erreicht: Es wird nur angezeigt, was schon gelesen wurde.",
-        "not_cached": "(nicht im Zwischenspeicher)", "user": "Benutzer",
-        "no_days": "Noch nichts archiviert.", "problems": "Probleme", "file": "Datei",
-        "token": "API-Token läuft ab", "token_never": "nie", "token_unknown": "noch nicht geprüft",
-        "in_days": "in {} Tagen", "export_day": "Tag als ZIP herunterladen",
-        "export_month": "Monat als ZIP herunterladen", "only_alarms": "Nur Tage mit Alarm",
-        "no_alarm_days": "Kein Tag mit Alarm.", "quarantine": "Quarantäne",
+        "not_cached": "(nicht im Zwischenspeicher)",
+        "user": "Benutzer",
+        "no_days": "Noch nichts archiviert.",
+        "problems": "Probleme",
+        "file": "Datei",
+        "token": "API-Token läuft ab",
+        "token_never": "nie",
+        "token_unknown": "noch nicht geprüft",
+        "in_days": "in {} Tagen",
+        "export_day": "Tag als ZIP herunterladen",
+        "export_month": "Monat als ZIP herunterladen",
+        "only_alarms": "Nur Tage mit Alarm",
+        "no_alarm_days": "Kein Tag mit Alarm.",
+        "quarantine": "Quarantäne",
         "quarantine_info": "Einträge der Warteschlange, die die App nicht lesen konnte. Sie liegen in {} "
-                           "(erreichbar z. B. über Samba oder eine Editor-App); die Meldung verschwindet, "
-                           "sobald sie gelöscht sind.",
-        "moved": "Beiseitegelegt", "missing_files": "Fehlende Dateien", "reason": "Grund",
+        "(erreichbar z. B. über Samba oder eine Editor-App); die Meldung verschwindet, "
+        "sobald sie gelöscht sind.",
+        "moved": "Beiseitegelegt",
+        "missing_files": "Fehlende Dateien",
+        "reason": "Grund",
     },
 }
 
 MONTHS = {
-    "en": ["January", "February", "March", "April", "May", "June", "July", "August", "September",
-           "October", "November", "December"],
-    "de": ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
-           "Oktober", "November", "Dezember"],
+    "en": [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ],
+    "de": [
+        "Januar",
+        "Februar",
+        "März",
+        "April",
+        "Mai",
+        "Juni",
+        "Juli",
+        "August",
+        "September",
+        "Oktober",
+        "November",
+        "Dezember",
+    ],
 }
-WEEKDAYS = {"en": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-            "de": ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."]}
+WEEKDAYS = {
+    "en": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    "de": ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."],
+}
 
 PANEL_STATES = {
-    "en": {"disarmed": "disarmed", "armed_home": "armed home", "armed_away": "armed away",
-           "armed_night": "armed night", "armed_vacation": "armed vacation",
-           "armed_custom_bypass": "armed custom bypass", "arming": "arming", "pending": "pending",
-           "triggered": "ALARM", a.REQUEST: "on request"},
-    "de": {"disarmed": "Unscharf", "armed_home": "Zuhause scharf", "armed_away": "Abwesend scharf",
-           "armed_night": "Nacht scharf", "armed_vacation": "Urlaub scharf",
-           "armed_custom_bypass": "Benutzerdefiniert scharf", "arming": "Wird scharf",
-           "pending": "Eingangsverzögerung", "triggered": "ALARM", a.REQUEST: "Auf Anfrage"},
+    "en": {
+        "disarmed": "disarmed",
+        "armed_home": "armed home",
+        "armed_away": "armed away",
+        "armed_night": "armed night",
+        "armed_vacation": "armed vacation",
+        "armed_custom_bypass": "armed custom bypass",
+        "arming": "arming",
+        "pending": "pending",
+        "triggered": "ALARM",
+        a.REQUEST: "on request",
+    },
+    "de": {
+        "disarmed": "Unscharf",
+        "armed_home": "Zuhause scharf",
+        "armed_away": "Abwesend scharf",
+        "armed_night": "Nacht scharf",
+        "armed_vacation": "Urlaub scharf",
+        "armed_custom_bypass": "Benutzerdefiniert scharf",
+        "arming": "Wird scharf",
+        "pending": "Eingangsverzögerung",
+        "triggered": "ALARM",
+        a.REQUEST: "Auf Anfrage",
+    },
 }
 
 # The app's problems (see Archive.health) in German, by their code
@@ -194,7 +342,9 @@ def ingress_base(request: web.Request) -> str:
 
 
 def icon(name: str, cls: str = "") -> str:
-    return f'<svg class="{cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="{ICONS[name]}"/></svg>'
+    return (
+        f'<svg class="{cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="{ICONS[name]}"/></svg>'
+    )
 
 
 # The look of Home Assistant, the same file in every app of this kind (see its
@@ -210,9 +360,17 @@ HA_FRAME_JS = (Path(__file__).resolve().parents[2] / "local/share/ha-app/ha-fram
 # Dockerfile copies next to ha.css; in the repository (tests) the original.
 # With its views as tabs the header shows no icon (as Home Assistant's own
 # pages); a page of a single view would show it there
-APP_ICON = next((p.read_bytes() for p in (Path(__file__).resolve().parents[2] / "local/share/ha-app/icon.png",
-                                           *[d / "icon.png" for d in Path(__file__).resolve().parents[4:5]])
-                  if p.is_file()), b"")
+APP_ICON = next(
+    (
+        p.read_bytes()
+        for p in (
+            Path(__file__).resolve().parents[2] / "local/share/ha-app/icon.png",
+            *[d / "icon.png" for d in Path(__file__).resolve().parents[4:5]],
+        )
+        if p.is_file()
+    ),
+    b"",
+)
 # What only this page needs, after ha.css
 STYLE = """
 main.wide { max-width: none; padding: 0; }
@@ -259,12 +417,31 @@ main.wide .alert { margin: 16px; }
 # Takes Home Assistant's theme from the page around the ingress frame (same
 # origin), and follows it when the theme or dark mode changes; the refresh
 # button in the header reloads the page
-THEME_VARS = ("primary-background-color", "secondary-background-color", "card-background-color",
-              "primary-text-color", "secondary-text-color", "disabled-text-color", "divider-color",
-              "primary-color", "text-primary-color", "success-color", "warning-color", "error-color",
-              "info-color", "sidebar-background-color", "sidebar-text-color",
-              "sidebar-icon-color", "app-header-border-bottom", "ha-card-border-radius", "ha-card-border-width",
-              "ha-card-border-color", "ha-card-box-shadow", "ha-font-family-body", "header-height")
+THEME_VARS = (
+    "primary-background-color",
+    "secondary-background-color",
+    "card-background-color",
+    "primary-text-color",
+    "secondary-text-color",
+    "disabled-text-color",
+    "divider-color",
+    "primary-color",
+    "text-primary-color",
+    "success-color",
+    "warning-color",
+    "error-color",
+    "info-color",
+    "sidebar-background-color",
+    "sidebar-text-color",
+    "sidebar-icon-color",
+    "app-header-border-bottom",
+    "ha-card-border-radius",
+    "ha-card-border-width",
+    "ha-card-border-color",
+    "ha-card-box-shadow",
+    "ha-font-family-body",
+    "header-height",
+)
 SCRIPT = """(() => {
   try {
     const outer = window.parent.document.documentElement;
@@ -287,9 +464,11 @@ SCRIPT = """(() => {
 SCRIPT = HA_LANG_JS + HA_FRAME_JS + SCRIPT
 # Only the page's own inline script runs, pictures (and the app's icon) come
 # from the page itself; the inline style blocks are the page's own
-CSP = ("default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
-       f"script-src 'sha256-{base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()}'; "
-       "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+CSP = (
+    "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
+    f"script-src 'sha256-{base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()}'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
 
 
 def lang_of(cookie: str | None, configured: str | None = None, accept: str | None = None) -> str:
@@ -316,7 +495,9 @@ def lang_of(cookie: str | None, configured: str | None = None, accept: str | Non
 
 
 # The language of the request being answered (set by Web._language)
-REQUEST_LANG: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_lang", default=None)
+REQUEST_LANG: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "request_lang", default=None
+)
 
 
 def size_text(n: float, lang: str = "en") -> str:
@@ -418,8 +599,14 @@ class Blocked(Exception):
 
 
 class Web:
-    def __init__(self, archive, cache: Cache, allowed_peers: set[str] | None = None,
-                 slug: str | None = None, version: str = "") -> None:
+    def __init__(
+        self,
+        archive,
+        cache: Cache,
+        allowed_peers: set[str] | None = None,
+        slug: str | None = None,
+        version: str = "",
+    ) -> None:
         self.archive = archive
         self.cache = cache
         self.allowed = {INGRESS_PEER} if allowed_peers is None else allowed_peers
@@ -469,8 +656,13 @@ class Web:
 
     @web.middleware
     async def _language(self, request: web.Request, handler):
-        REQUEST_LANG.set(lang_of(request.headers.get("Cookie"), self.archive.language,
-                                 request.headers.get("Accept-Language")))
+        REQUEST_LANG.set(
+            lang_of(
+                request.headers.get("Cookie"),
+                self.archive.language,
+                request.headers.get("Accept-Language"),
+            )
+        )
         return await handler(request)
 
     # --- Helpers -------------------------------------------------------------------
@@ -510,7 +702,7 @@ class Web:
         """The reason of a snapshot an automation asked for, from its meta file."""
         try:
             return json.loads(await self.read(folder + "/meta.json")).get("reason") or None
-        except (Blocked, R2Error, ValueError, AttributeError):
+        except Blocked, R2Error, ValueError, AttributeError:
             return None
 
     async def user_name(self, user_id: str | None) -> str:
@@ -519,8 +711,10 @@ class Web:
             return "–"
         try:
             for state in await self.archive.ha.states():
-                if state["entity_id"].startswith("person.") and \
-                        (state.get("attributes") or {}).get("user_id") == user_id:
+                if (
+                    state["entity_id"].startswith("person.")
+                    and (state.get("attributes") or {}).get("user_id") == user_id
+                ):
                     return str(state["attributes"].get("friendly_name") or state["entity_id"])
             # Users without a person, e.g. a wall display's login
             for user in await self.archive.ha.call({"type": "config/auth/list"}):
@@ -539,49 +733,77 @@ class Web:
         year, number_ = month.split("-")
         return f"{MONTHS[self.lang][int(number_) - 1]} {year}"
 
-    def page(self, request: web.Request, title: str, body: str, back: str | None = None,
-             width: str = "", tab: str | None = None) -> web.Response:
+    def page(
+        self,
+        request: web.Request,
+        title: str,
+        body: str,
+        back: str | None = None,
+        width: str = "",
+        tab: str | None = None,
+    ) -> web.Response:
         """A page: one of the tabs (`tab`: the menu button, the h1 with the
         app's name, hidden by ha.css beside the tabs, and the tabs) or a
         subpage with a back arrow (`back`) and its own title."""
         base = html.escape(ingress_base(request), quote=True)
         body = body.replace("{base}", base)
         if back is not None:
-            start = (f'<a class="icon-button back" href="{base}{html.escape(back)}" title="{self.t("back")}">'
-                     f'{icon("back")}</a>'
-                     f"<h1>{html.escape(title)}</h1>")
+            start = (
+                f'<a class="icon-button back" href="{base}{html.escape(back)}" title="{self.t("back")}">'
+                f"{icon('back')}</a>"
+                f"<h1>{html.escape(title)}</h1>"
+            )
         else:
-            tabs = "".join((f'<a class="tab active" aria-current="page" href="?tab={name}">' if name == tab
-                            else f'<a class="tab" href="?tab={name}">') + f"{icon(name)}<span>{self.t(name)}</span></a>"
-                           for name in TABS)
-            start = (f'<a class="icon-button menu" href="" data-ha-menu role="button" title="{self.t("menu")}"'
-                     f' aria-label="{self.t("menu")}">{icon("menu")}</a>'
-                     f'<h1 class="name">{APP_NAME}</h1><nav class="tabs">{tabs}</nav>')
+            tabs = "".join(
+                (
+                    f'<a class="tab active" aria-current="page" href="?tab={name}">'
+                    if name == tab
+                    else f'<a class="tab" href="?tab={name}">'
+                )
+                + f"{icon(name)}<span>{self.t(name)}</span></a>"
+                for name in TABS
+            )
+            start = (
+                f'<a class="icon-button menu" href="" data-ha-menu role="button" title="{self.t("menu")}"'
+                f' aria-label="{self.t("menu")}">{icon("menu")}</a>'
+                f'<h1 class="name">{APP_NAME}</h1><nav class="tabs">{tabs}</nav>'
+            )
             title = f"{APP_NAME} · {title}" if tab else title
-        return web.Response(content_type="text/html", charset="utf-8", text=(
-            f'<!doctype html><html lang="{self.lang}"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
-            f"<title>{html.escape(title)}</title><style>{HA_CSS}</style><style>{STYLE}</style>"
-            f"<script>{SCRIPT}</script></head><body><header>{start}"
-            f'<div class="actions">{self.header_actions()}</div></header>'
-            f'<main class="{width}">{body}</main>{self.about()}</body></html>'))
+        return web.Response(
+            content_type="text/html",
+            charset="utf-8",
+            text=(
+                f'<!doctype html><html lang="{self.lang}"><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
+                f"<title>{html.escape(title)}</title><style>{HA_CSS}</style><style>{STYLE}</style>"
+                f"<script>{SCRIPT}</script></head><body><header>{start}"
+                f'<div class="actions">{self.header_actions()}</div></header>'
+                f'<main class="{width}">{body}</main>{self.about()}</body></html>'
+            ),
+        )
 
     def header_actions(self) -> str:
         """The same three on every page: when the data were read, refresh,
         and the app's options in Home Assistant."""
         stamp = html.escape(self.t("as_of").format(self.clock(self.archive.now())))
-        actions = (f'<span class="stamp opt">{stamp}</span>'
-                   f'<a class="icon-button" id="refresh" href="" role="button" title="{self.t("refresh")}">'
-                   f'{icon("refresh")}</a>')
+        actions = (
+            f'<span class="stamp opt">{stamp}</span>'
+            f'<a class="icon-button" id="refresh" href="" role="button" title="{self.t("refresh")}">'
+            f"{icon('refresh')}</a>"
+        )
         # The options are Home Assistant's own page, outside the ingress frame
         if self.slug:
-            actions += (f'<a class="icon-button" href="/config/app/{html.escape(self.slug, quote=True)}/config" '
-                        f'target="_top" title="{self.t("settings")}">{icon("settings")}</a>')
+            actions += (
+                f'<a class="icon-button" href="/config/app/{html.escape(self.slug, quote=True)}/config" '
+                f'target="_top" title="{self.t("settings")}">{icon("settings")}</a>'
+            )
         return actions
 
     def about(self) -> str:
         """The app and its version, at the bottom of every page."""
-        return f'<footer class="version">{html.escape(f"{APP_NAME} {self.version}".strip())}</footer>'
+        return (
+            f'<footer class="version">{html.escape(f"{APP_NAME} {self.version}".strip())}</footer>'
+        )
 
     @staticmethod
     def alert(text: str) -> str:
@@ -616,8 +838,9 @@ class Web:
 
     def allows_reads(self, count: int) -> bool:
         archive = self.archive
-        return archive.guard.allows(asyncio.get_running_loop().time(), utc_month(archive.now()),
-                                    class_b=count)
+        return archive.guard.allows(
+            asyncio.get_running_loop().time(), utc_month(archive.now()), class_b=count
+        )
 
     def day_keys(self, day: str) -> tuple[list[str], list[str]]:
         """(log keys, snapshot folders) of a day from the local index."""
@@ -641,24 +864,40 @@ class Web:
         """The app's icon for the header, from the image itself."""
         if not APP_ICON:
             raise web.HTTPNotFound()
-        return web.Response(body=APP_ICON, content_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+        return web.Response(
+            body=APP_ICON,
+            content_type="image/png",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
 
     async def overview(self, request: web.Request) -> web.Response:
         archive = self.archive
         problems = archive.health()
         status = archive.status()
-        state = (f'<div class="state ok">{icon("ok")}{self.t("working")}</div>' if not problems else
-                 f'<div class="state bad">{icon("alert")}{self.t("broken")}</div><ul class="problems">'
-                 + "".join(f"<li>{html.escape(problem_text(p, self.lang))}</li>" for p in problems) + "</ul>")
+        state = (
+            f'<div class="state ok">{icon("ok")}{self.t("working")}</div>'
+            if not problems
+            else f'<div class="state bad">{icon("alert")}{self.t("broken")}</div><ul class="problems">'
+            + "".join(f"<li>{html.escape(problem_text(p, self.lang))}</li>" for p in problems)
+            + "</ul>"
+        )
         r2 = {True: self.t("reachable"), False: self.t("unreachable"), None: self.t("unknown")}
-        body = self.card(self.t("status"), (
-            f'{state}<table class="kv">'
-            f"<tr><th>{self.t('r2')}</th><td>{r2[archive.r2_connected]}</td></tr>"
-            f"<tr><th>{self.t('waiting')}</th><td>{len(archive.queue)}</td></tr>"
-            f"<tr><th>{self.t('last_upload')}</th><td>{self.when(status['last_upload'])}</td></tr>"
-            f"<tr><th>{self.t('last_summary')}</th><td>{self.when(status['last_summary'])}</td></tr>"
-            + (f"<tr><th>{self.t('token')}</th><td>{self.token_text()}</td></tr>" if archive.cloudflare else "")
-            + "</table>"))
+        body = self.card(
+            self.t("status"),
+            (
+                f'{state}<table class="kv">'
+                f"<tr><th>{self.t('r2')}</th><td>{r2[archive.r2_connected]}</td></tr>"
+                f"<tr><th>{self.t('waiting')}</th><td>{len(archive.queue)}</td></tr>"
+                f"<tr><th>{self.t('last_upload')}</th><td>{self.when(status['last_upload'])}</td></tr>"
+                f"<tr><th>{self.t('last_summary')}</th><td>{self.when(status['last_summary'])}</td></tr>"
+                + (
+                    f"<tr><th>{self.t('token')}</th><td>{self.token_text()}</td></tr>"
+                    if archive.cloudflare
+                    else ""
+                )
+                + "</table>"
+            ),
+        )
         body += self.card(self.t("free_tier"), self.free_tier())
         return self.page(request, self.t("overview"), body, tab="overview")
 
@@ -678,40 +917,57 @@ class Web:
         notes = "" if guard.enabled else f'<p class="muted">{self.t("guard_off")}</p>'
         totals = guard.totals()
         if totals is None:
-            return f"{notes}<p class=\"muted\">{self.t('no_figure')}</p>"
+            return f'{notes}<p class="muted">{self.t("no_figure")}</p>'
         usage = guard.usage
         now = archive.now().astimezone(UTC)
         days_in_month = calendar.monthrange(now.year, now.month)[1]
-        elapsed = max((now - now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)).total_seconds()
-                      / (days_in_month * 86400), 1 / (days_in_month * 24))
+        elapsed = max(
+            (now - now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)).total_seconds()
+            / (days_in_month * 86400),
+            1 / (days_in_month * 24),
+        )
         lang = self.lang
         rows = []
-        for name, key, free, own in (("class_a", "class_a", FREE_CLASS_A, usage.bucket_class_a),
-                                     ("class_b", "class_b", FREE_CLASS_B, usage.bucket_class_b)):
+        for name, key, free, own in (
+            ("class_a", "class_a", FREE_CLASS_A, usage.bucket_class_a),
+            ("class_b", "class_b", FREE_CLASS_B, usage.bucket_class_b),
+        ):
             value = totals[key]
-            rows.append(f"<tr><td>{self.t(name)}</td><td class='n'>{number(value, lang)}</td>"
-                        f"<td class='n'>{number(own, lang)}</td><td class='n'>{number(free, lang)}</td>"
-                        f"<td class='n'>{percent(100 * value / free, lang)}</td><td class='n'>{number(LIMITS[key], lang)}</td>"
-                        f"<td class='n'>{number(value / elapsed, lang)}</td></tr>")
+            rows.append(
+                f"<tr><td>{self.t(name)}</td><td class='n'>{number(value, lang)}</td>"
+                f"<td class='n'>{number(own, lang)}</td><td class='n'>{number(free, lang)}</td>"
+                f"<td class='n'>{percent(100 * value / free, lang)}</td><td class='n'>{number(LIMITS[key], lang)}</td>"
+                f"<td class='n'>{number(value / elapsed, lang)}</td></tr>"
+            )
         storage = totals["storage"]
-        rows.append(f"<tr><td>{self.t('storage')}</td><td class='n'>{size_text(storage, lang)}</td>"
-                    f"<td class='n'>{size_text(usage.bucket_storage_bytes, lang)}</td>"
-                    f"<td class='n'>{size_text(FREE_STORAGE, lang)}</td><td class='n'>{percent(100 * storage / FREE_STORAGE, lang)}</td>"
-                    f"<td class='n'>{size_text(LIMITS['storage'], lang)}</td><td class='n'>–</td></tr>")
+        rows.append(
+            f"<tr><td>{self.t('storage')}</td><td class='n'>{size_text(storage, lang)}</td>"
+            f"<td class='n'>{size_text(usage.bucket_storage_bytes, lang)}</td>"
+            f"<td class='n'>{size_text(FREE_STORAGE, lang)}</td><td class='n'>{percent(100 * storage / FREE_STORAGE, lang)}</td>"
+            f"<td class='n'>{size_text(LIMITS['storage'], lang)}</td><td class='n'>–</td></tr>"
+        )
         growth = self.storage_growth()
         if growth is None:
             outlook = ""
         else:
             left = (LIMITS["storage"] - storage) / growth if growth > 0 else None
-            outlook = ('<table class="kv">'
-                       f"<tr><th>{self.t('growth')}</th><td>{size_text(max(growth, 0), lang)} {self.t('per_day')}</td></tr>"
-                       f"<tr><th>{self.t('days_left')}</th><td>"
-                       + (f"{left:.0f} {self.t('days_unit')}" if left is not None and left < 3650 else self.t("never"))
-                       + "</td></tr></table>")
-        return (f"{notes}<div class='scroll'><table><tr><th></th>"
-                f"<th class='n'>{self.t('account')}</th><th class='n'>{self.t('bucket')}</th>"
-                f"<th class='n'>{self.t('free')}</th><th class='n'>%</th><th class='n'>{self.t('guard_limit')}</th>"
-                f"<th class='n'>{self.t('month_end')}</th></tr>{''.join(rows)}</table></div>{outlook}")
+            outlook = (
+                '<table class="kv">'
+                f"<tr><th>{self.t('growth')}</th><td>{size_text(max(growth, 0), lang)} {self.t('per_day')}</td></tr>"
+                f"<tr><th>{self.t('days_left')}</th><td>"
+                + (
+                    f"{left:.0f} {self.t('days_unit')}"
+                    if left is not None and left < 3650
+                    else self.t("never")
+                )
+                + "</td></tr></table>"
+            )
+        return (
+            f"{notes}<div class='scroll'><table><tr><th></th>"
+            f"<th class='n'>{self.t('account')}</th><th class='n'>{self.t('bucket')}</th>"
+            f"<th class='n'>{self.t('free')}</th><th class='n'>%</th><th class='n'>{self.t('guard_limit')}</th>"
+            f"<th class='n'>{self.t('month_end')}</th></tr>{''.join(rows)}</table></div>{outlook}"
+        )
 
     def storage_growth(self) -> float | None:
         """Bytes per day of the whole account over the last week of samples."""
@@ -749,7 +1005,8 @@ class Web:
                 f"<div class='n'>{entries}</div><div class='n'>{snaps}</div>"
                 f"<div class='n{' alarm' if alarms else ''}'>{alarms or '–'}</div>"
                 f"<div class='n opt'>{files or '–'}</div>{icon('next', 'next')}</a>"
-                for day, (entries, snaps, alarms, files) in zip(days, counts, strict=True))
+                for day, (entries, snaps, alarms, files) in zip(days, counts, strict=True)
+            )
             alarms = sum(c[2] for c in counts)
             groups.append(
                 f'<details id="m-{month}"{" open" if only_alarms or month == open_month else ""}><summary class="row">'
@@ -759,17 +1016,28 @@ class Web:
                 f"<div class='n{' alarm' if alarms else ''}'>{alarms or '–'}</div>"
                 f"<div class='n opt'>{sum(c[3] for c in counts) or '–'}</div>"
                 f'<a class="next" href="{{base}}/export/{month}.zip" title="{self.t("export_month")}">'
-                f'{icon("download")}</a></summary>{rows}</details>')
-        head = (f'<div class="row thead"><div>{self.t("day")}</div><div class="n">{self.t("entries")}</div>'
-                f'<div class="n">{self.t("snapshots")}</div><div class="n">{self.t("alarms")}</div>'
-                f'<div class="n opt">{self.t("summaries")}</div><div></div></div>')
+                f"{icon('download')}</a></summary>{rows}</details>"
+            )
+        head = (
+            f'<div class="row thead"><div>{self.t("day")}</div><div class="n">{self.t("entries")}</div>'
+            f'<div class="n">{self.t("snapshots")}</div><div class="n">{self.t("alarms")}</div>'
+            f'<div class="n opt">{self.t("summaries")}</div><div></div></div>'
+        )
         empty = self.t("no_alarm_days" if only_alarms else "no_days")
         body = "".join(groups) or f'<div class="row empty"><div>{empty}</div></div>'
-        chip = (f'<a class="chip{" on" if only_alarms else ""}" '
-                f'href="{{base}}/?tab=details{"" if only_alarms else "&amp;alarms=1"}">'
-                + (icon("check") if only_alarms else "") + f'{self.t("only_alarms")}</a>')
-        return self.page(request, self.t("details"), f'<div class="toolbar">{chip}</div>'
-                         f'<div class="table cols-details">{head}{body}</div>', width="wide", tab="details")
+        chip = (
+            f'<a class="chip{" on" if only_alarms else ""}" '
+            f'href="{{base}}/?tab=details{"" if only_alarms else "&amp;alarms=1"}">'
+            + (icon("check") if only_alarms else "")
+            + f"{self.t('only_alarms')}</a>"
+        )
+        return self.page(
+            request,
+            self.t("details"),
+            f'<div class="toolbar">{chip}</div><div class="table cols-details">{head}{body}</div>',
+            width="wide",
+            tab="details",
+        )
 
     async def day(self, request: web.Request) -> web.Response:
         day = request.match_info["day"]
@@ -781,16 +1049,35 @@ class Web:
         for key in logs:
             try:
                 entry = json.loads(await self.read(key))
-                lines.append((entry.get("time", ""), f'<div class="row"><div class="nowrap">{self.clock(entry.get("time"))}</div>'
-                              f"<div>{html.escape(str(entry.get('message', '')))}</div></div>"))
+                lines.append(
+                    (
+                        entry.get("time", ""),
+                        f'<div class="row"><div class="nowrap">{self.clock(entry.get("time"))}</div>'
+                        f"<div>{html.escape(str(entry.get('message', '')))}</div></div>",
+                    )
+                )
             except Blocked:
                 blocked = True
-                lines.append(("", f'<div class="row"><div></div><div class="muted">{html.escape(key)} '
-                                  f'{self.t("not_cached")}</div></div>'))
+                lines.append(
+                    (
+                        "",
+                        f'<div class="row"><div></div><div class="muted">{html.escape(key)} '
+                        f"{self.t('not_cached')}</div></div>",
+                    )
+                )
             except (R2Error, ValueError) as err:
-                lines.append(("", f'<div class="row"><div></div><div class="bad">{html.escape(str(err))}</div></div>'))
-        log = self.table("log", [(self.t("time"), ""), (self.t("message"), "")],
-                         [row for _, row in sorted(lines)], self.t("none"))
+                lines.append(
+                    (
+                        "",
+                        f'<div class="row"><div></div><div class="bad">{html.escape(str(err))}</div></div>',
+                    )
+                )
+        log = self.table(
+            "log",
+            [(self.t("time"), ""), (self.t("message"), "")],
+            [row for _, row in sorted(lines)],
+            self.t("none"),
+        )
         keys = self.archive.state.data["uploaded"].get(day, [])
         snaps = []
         for folder in folders:
@@ -800,24 +1087,38 @@ class Web:
             label = html.escape(self.panel_state(state))
             if state == a.REQUEST and (reason := await self.reason(folder)):
                 label += f' <span class="muted">· {html.escape(reason)}</span>'
-            snaps.append(f'<a class="row" href="{{base}}/snapshot/{day}/{quote(name, safe="")}">'
-                         f'<div class="nowrap">{self.clock(self.folder_time(folder))}</div>'
-                         f"<div class='{'alarm' if state == 'triggered' else ''}'>{label}</div>"
-                         f"<div class='n'>{pictures or '–'}</div>{icon('next', 'next')}</a>")
-        snapshots = self.table("snapshots", [(self.t("time"), ""), (self.t("state"), ""), (self.t("pictures"), "n"),
-                                             ("", "")], snaps, self.t("none"))
+            snaps.append(
+                f'<a class="row" href="{{base}}/snapshot/{day}/{quote(name, safe="")}">'
+                f'<div class="nowrap">{self.clock(self.folder_time(folder))}</div>'
+                f"<div class='{'alarm' if state == 'triggered' else ''}'>{label}</div>"
+                f"<div class='n'>{pictures or '–'}</div>{icon('next', 'next')}</a>"
+            )
+        snapshots = self.table(
+            "snapshots",
+            [(self.t("time"), ""), (self.t("state"), ""), (self.t("pictures"), "n"), ("", "")],
+            snaps,
+            self.t("none"),
+        )
         files = (self.archive.state.data["summaries"].get(day) or {}).get("files", 0)
         rows = []
         for part in range(files):
             key = a.summary_key(day, part)
-            rows.append(f'<a class="row" href="{{base}}/file/{key}?download=1" title="{self.t("download")}">'
-                        f'<div>{html.escape(key.rsplit("/", 1)[1])}</div>{icon("download", "next")}</a>')
+            rows.append(
+                f'<a class="row" href="{{base}}/file/{key}?download=1" title="{self.t("download")}">'
+                f"<div>{html.escape(key.rsplit('/', 1)[1])}</div>{icon('download', 'next')}</a>"
+            )
         summaries = self.table("files", [(self.t("file"), ""), ("", "")], rows, self.t("none"))
         note = self.alert(self.t("cached_only")) if blocked else ""
         export = f'<a class="button" href="{{base}}/export/{day}.zip">{icon("zip")}{self.t("export_day")}</a>'
-        body = (note + self.card(self.t("log"), log, padded=False) + self.card(self.t("snapshots"), snapshots, padded=False)
-                + self.card(self.t("summary"), summaries, padded=False, actions=export))
-        return self.page(request, self.day_text(day, weekday=True), body, back=f"/?tab=details&month={day[:7]}")
+        body = (
+            note
+            + self.card(self.t("log"), log, padded=False)
+            + self.card(self.t("snapshots"), snapshots, padded=False)
+            + self.card(self.t("summary"), summaries, padded=False, actions=export)
+        )
+        return self.page(
+            request, self.day_text(day, weekday=True), body, back=f"/?tab=details&month={day[:7]}"
+        )
 
     @staticmethod
     def folder_time(folder: str) -> datetime | None:
@@ -832,8 +1133,11 @@ class Web:
         if not valid_day(day):
             raise web.HTTPNotFound()
         folder = f"{a.PREFIX['snapshots']}{a.day_folder(day)}{name}"
-        keys = [k for k in self.archive.state.data["uploaded"].get(day, [])
-                if k.startswith(folder + "/") and a.valid_key(k)]
+        keys = [
+            k
+            for k in self.archive.state.data["uploaded"].get(day, [])
+            if k.startswith(folder + "/") and a.valid_key(k)
+        ]
         if not keys or not a.valid_folder(folder):
             raise web.HTTPNotFound()
         # The folder has the app's form (no quotes or brackets); encoded all the same
@@ -843,59 +1147,122 @@ class Web:
             meta = json.loads(await self.read(folder + "/meta.json"))
             states = json.loads(gzip.decompress(await self.read(folder + "/zustand.json.gz")))
         except Blocked:
-            return self.page(request, self.when(self.folder_time(folder)),
-                             self.alert(self.t("cached_only")), back=back)
+            return self.page(
+                request,
+                self.when(self.folder_time(folder)),
+                self.alert(self.t("cached_only")),
+                back=back,
+            )
         rows = "".join(
             f"<tr><td>{html.escape(str((s.get('attributes') or {}).get('friendly_name') or s['entity_id']))}"
             f"<br><span class='muted'>{html.escape(s['entity_id'])}</span></td>"
             f"<td>{html.escape(str(s.get('state')))}</td><td class='nowrap'>{self.when(s.get('last_changed'))}</td></tr>"
-            for s in states.get("states", []))
+            for s in states.get("states", [])
+        )
         # A series shows its pictures that arrived; older snapshots have one per camera
         present = {k.rsplit("/", 1)[1] for k in keys}
-        shots = [(cam, file, n) for cam, first in (meta.get("cameras") or {}).items()
-                 for n, file in enumerate((meta.get("series") or {}).get(cam) or [first], 1) if file in present]
+        shots = [
+            (cam, file, n)
+            for cam, first in (meta.get("cameras") or {}).items()
+            for n, file in enumerate((meta.get("series") or {}).get(cam) or [first], 1)
+            if file in present
+        ]
         pictures = "".join(
             f'<figure><img src="{{base}}/file/{link}/{quote(file)}" alt="{html.escape(cam)}">'
-            f'<figcaption><span>{html.escape(cam)}{f" · {n}" if n > 1 or len((meta.get("series") or {}).get(cam) or []) > 1 else ""}</span>'
+            f"<figcaption><span>{html.escape(cam)}{f' · {n}' if n > 1 or len((meta.get('series') or {}).get(cam) or []) > 1 else ''}</span>"
             f'<a class="button" href="{{base}}/file/{link}/{quote(file)}?download=1">'
             f"{icon('download')}{self.t('download')}</a></figcaption></figure>"
-            for cam, file, n in shots)
+            for cam, file, n in shots
+        )
         missing = meta.get("missing_cameras") or []
-        downloads = "".join(f'<a class="button" href="{{base}}/file/{link}/{f}?download=1">{icon("download")}{f}</a>'
-                            for f in ("meta.json", "zustand.json.gz"))
-        info = ('<table class="kv">'
-                f"<tr><th>{self.t('from_to')}</th><td>{html.escape(self.panel_state(meta.get('from')))} → "
-                f"{html.escape(self.panel_state(meta.get('to')))}</td></tr>"
-                + (f"<tr><th>{self.t('reason')}</th><td>{html.escape(str(meta['reason']))}</td></tr>"
-                   if meta.get("reason") else "")
-                + f"<tr><th>{self.t('user')}</th><td>{html.escape(await self.user_name(meta.get('user_id')))}</td></tr>"
-                + (f"<tr><th>{self.t('missing')}</th><td>{html.escape(', '.join(missing))}</td></tr>" if missing else "")
-                + (f"<tr><th>{self.t('reconstructed')}</th><td>✓</td></tr>" if meta.get("reconstructed") else "")
-                + f"<tr><th>{self.t('files')}</th><td>{downloads}</td></tr></table>")
+        downloads = "".join(
+            f'<a class="button" href="{{base}}/file/{link}/{f}?download=1">{icon("download")}{f}</a>'
+            for f in ("meta.json", "zustand.json.gz")
+        )
+        info = (
+            '<table class="kv">'
+            f"<tr><th>{self.t('from_to')}</th><td>{html.escape(self.panel_state(meta.get('from')))} → "
+            f"{html.escape(self.panel_state(meta.get('to')))}</td></tr>"
+            + (
+                f"<tr><th>{self.t('reason')}</th><td>{html.escape(str(meta['reason']))}</td></tr>"
+                if meta.get("reason")
+                else ""
+            )
+            + f"<tr><th>{self.t('user')}</th><td>{html.escape(await self.user_name(meta.get('user_id')))}</td></tr>"
+            + (
+                f"<tr><th>{self.t('missing')}</th><td>{html.escape(', '.join(missing))}</td></tr>"
+                if missing
+                else ""
+            )
+            + (
+                f"<tr><th>{self.t('reconstructed')}</th><td>✓</td></tr>"
+                if meta.get("reconstructed")
+                else ""
+            )
+            + f"<tr><th>{self.t('files')}</th><td>{downloads}</td></tr></table>"
+        )
         title = f"{self.when(meta.get('time'))} · {self.panel_state(meta.get('to'))}"
-        body = (self.card(None, info)
-                + (self.card(self.t("pictures"), f"<div class='pics'>{pictures}</div>") if pictures else "")
-                + self.card(self.t("states"), f"<div class='scroll'><table><tr><th>{self.t('entity')}</th>"
-                                              f"<th>{self.t('state')}</th><th>{self.t('changed')}</th></tr>{rows}</table></div>"))
+        body = (
+            self.card(None, info)
+            + (
+                self.card(self.t("pictures"), f"<div class='pics'>{pictures}</div>")
+                if pictures
+                else ""
+            )
+            + self.card(
+                self.t("states"),
+                f"<div class='scroll'><table><tr><th>{self.t('entity')}</th>"
+                f"<th>{self.t('state')}</th><th>{self.t('changed')}</th></tr>{rows}</table></div>",
+            )
+        )
         return self.page(request, title, body, back=back)
 
     async def queue(self, request: web.Request) -> web.Response:
         now = time.time()
-        rows = [f'<div class="row"><div title="{html.escape(i.key)}">{html.escape(i.key)}</div>'
-                f'<div class="opt">{html.escape(i.kind)}</div><div class="n">{size_text(i.size, self.lang)}</div>'
-                f"<div>{self.when(datetime.fromtimestamp(i.queued, UTC))} ({int((now - i.queued) // 60)} min)</div></div>"
-                for i in self.archive.queue.items()]
-        table = self.table("queue", [(self.t("object"), ""), (self.t("kind"), "opt"), (self.t("size"), "n"),
-                                     (self.t("age"), "")], rows, self.t("empty_queue"))
+        rows = [
+            f'<div class="row"><div title="{html.escape(i.key)}">{html.escape(i.key)}</div>'
+            f'<div class="opt">{html.escape(i.kind)}</div><div class="n">{size_text(i.size, self.lang)}</div>'
+            f"<div>{self.when(datetime.fromtimestamp(i.queued, UTC))} ({int((now - i.queued) // 60)} min)</div></div>"
+            for i in self.archive.queue.items()
+        ]
+        table = self.table(
+            "queue",
+            [
+                (self.t("object"), ""),
+                (self.t("kind"), "opt"),
+                (self.t("size"), "n"),
+                (self.t("age"), ""),
+            ],
+            rows,
+            self.t("empty_queue"),
+        )
         if kept := self.archive.queue.quarantined():
-            where = f"/addon_configs/{self.slug}/quarantine" if self.slug else str(self.archive.queue.quarantine)
-            rows = [f'<div class="row"><div>{html.escape(q.name)}</div><div class="opt"></div>'
-                    f'<div class="n">{size_text(q.size, self.lang)}</div>'
-                    f"<div>{self.when(datetime.fromtimestamp(q.moved, UTC))}</div></div>" for q in kept]
-            table += (f'<div class="toolbar"><strong>{self.t("quarantine")}</strong></div>'
-                      + self.alert(self.t("quarantine_info").format(where))
-                      + self.table("queue", [(self.t("file"), ""), ("", "opt"), (self.t("size"), "n"),
-                                             (self.t("moved"), "")], rows, ""))
+            where = (
+                f"/addon_configs/{self.slug}/quarantine"
+                if self.slug
+                else str(self.archive.queue.quarantine)
+            )
+            rows = [
+                f'<div class="row"><div>{html.escape(q.name)}</div><div class="opt"></div>'
+                f'<div class="n">{size_text(q.size, self.lang)}</div>'
+                f"<div>{self.when(datetime.fromtimestamp(q.moved, UTC))}</div></div>"
+                for q in kept
+            ]
+            table += (
+                f'<div class="toolbar"><strong>{self.t("quarantine")}</strong></div>'
+                + self.alert(self.t("quarantine_info").format(where))
+                + self.table(
+                    "queue",
+                    [
+                        (self.t("file"), ""),
+                        ("", "opt"),
+                        (self.t("size"), "n"),
+                        (self.t("moved"), ""),
+                    ],
+                    rows,
+                    "",
+                )
+            )
         return self.page(request, self.t("queue"), table, width="wide", tab="queue")
 
     async def export(self, request: web.Request) -> web.StreamResponse:
@@ -910,17 +1277,24 @@ class Web:
         data = self.archive.state.data
         if not (valid_day(period) or valid_day(period + "-01")) or len(period) not in (7, 10):
             raise web.HTTPNotFound()
-        days = sorted(d for d in set(data["uploaded"]) | set(data["summaries"]) if d.startswith(period))
+        days = sorted(
+            d for d in set(data["uploaded"]) | set(data["summaries"]) if d.startswith(period)
+        )
         if not days:
             raise web.HTTPNotFound()
         plan = []
         for day in days:
             logs, _ = self.day_keys(day)
             keys = sorted(k for k in data["uploaded"].get(day, []) if a.valid_key(k))
-            keys += [a.summary_key(day, part) for part in range((data["summaries"].get(day) or {}).get("files", 0))]
+            keys += [
+                a.summary_key(day, part)
+                for part in range((data["summaries"].get(day) or {}).get("files", 0))
+            ]
             plan.append((day, set(logs), keys))
         # Better no ZIP than half of one: the guard must allow every read up front
-        if not self.allows_reads(sum(1 for _, _, keys in plan for k in keys if not self.cache.has(k))):
+        if not self.allows_reads(
+            sum(1 for _, _, keys in plan for k in keys if not self.cache.has(k))
+        ):
             raise web.HTTPServiceUnavailable(text=self.t("cached_only"))
         root = f"alarm-archiv-{period}"
         folder = self.cache.folder.parent
@@ -931,9 +1305,13 @@ class Web:
                 raise web.HTTPServiceUnavailable(text=self.t("cached_only")) from err
             size = tmp.tell()
             tmp.seek(0)
-            response = web.StreamResponse(headers={
-                "Content-Type": "application/zip", "Content-Length": str(size),
-                "Content-Disposition": f'attachment; filename="{root}.zip"'})
+            response = web.StreamResponse(
+                headers={
+                    "Content-Type": "application/zip",
+                    "Content-Length": str(size),
+                    "Content-Disposition": f'attachment; filename="{root}.zip"',
+                }
+            )
             await response.prepare(request)
             while chunk := tmp.read(1 << 20):
                 await response.write(chunk)
@@ -955,20 +1333,39 @@ class Web:
             for day, logs, keys in plan:
                 entries = []
                 for start in range(0, len(keys), EXPORT_READS):
-                    chunk = keys[start:start + EXPORT_READS]
-                    for key, body in zip(chunk, await asyncio.gather(*map(fetch, chunk)), strict=True):
+                    chunk = keys[start : start + EXPORT_READS]
+                    for key, body in zip(
+                        chunk, await asyncio.gather(*map(fetch, chunk)), strict=True
+                    ):
                         if body is None:
                             missing.append(key)
                             continue
-                        packed = zipfile.ZIP_STORED if key.endswith((".jpg", ".gz")) else zipfile.ZIP_DEFLATED
+                        packed = (
+                            zipfile.ZIP_STORED
+                            if key.endswith((".jpg", ".gz"))
+                            else zipfile.ZIP_DEFLATED
+                        )
                         out.writestr(f"{root}/{key}", body, compress_type=packed)
                         if key in logs:
                             entries.append((key, body))
-                out.writestr(f"{root}/protokoll-{day}.txt",
-                             a.summary_text(day, entries, sorted({k.rsplit("/", 1)[0] for k in keys
-                                                                 if k.startswith(a.PREFIX["snapshots"])}),
-                                            self.tz, 0, self.archive.now()),
-                             compress_type=zipfile.ZIP_DEFLATED)
+                out.writestr(
+                    f"{root}/protokoll-{day}.txt",
+                    a.summary_text(
+                        day,
+                        entries,
+                        sorted(
+                            {
+                                k.rsplit("/", 1)[0]
+                                for k in keys
+                                if k.startswith(a.PREFIX["snapshots"])
+                            }
+                        ),
+                        self.tz,
+                        0,
+                        self.archive.now(),
+                    ),
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
             if missing:
                 out.writestr(f"{root}/fehlende-dateien.txt", "\n".join(missing) + "\n")
 
@@ -986,5 +1383,9 @@ class Web:
         headers = {"Cache-Control": "private, max-age=86400"}
         if request.query.get("download"):
             headers["Content-Disposition"] = f'attachment; filename="{Path(key).name}"'
-        return web.Response(body=data, content_type=CONTENT_TYPES.get(suffix, "application/octet-stream").split(";")[0],
-                            charset="utf-8" if suffix == ".txt" else None, headers=headers)
+        return web.Response(
+            body=data,
+            content_type=CONTENT_TYPES.get(suffix, "application/octet-stream").split(";")[0],
+            charset="utf-8" if suffix == ".txt" else None,
+            headers=headers,
+        )
