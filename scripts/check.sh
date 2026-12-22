@@ -26,7 +26,6 @@ tool() { # tool <name>: the one in .venv, else the one on PATH
     fi
 }
 
-RUFF=$(tool ruff) || exit 2
 PYTEST=$(tool pytest) || exit 2
 
 no_image=false
@@ -58,15 +57,11 @@ version=$(sed -n 's/^version: "\(.*\)"$/\1/p' r2_alarm_archive/config.yaml)
 run "Changelog has the version $version" bash -c \
     '.github/scripts/changelog-section.sh r2_alarm_archive/CHANGELOG.md "$1" > /dev/null' _ "$version"
 run "Links of the README and the documents" python3 .github/scripts/check-links.py
-if command -v shellcheck > /dev/null; then
-    run "Shell scripts" shellcheck --shell=bash --severity=warning \
-        r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/run \
-        r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/finish scripts/check.sh tests/apparmor.sh
-else
-    skipped+=("Shell scripts (no shellcheck)")
-fi
-run "Ruff check" "$RUFF" check .
-run "Ruff format" "$RUFF" format --check .
+run "Shell scripts" .github/scripts/pinned.sh shellcheck --shell=bash --severity=warning .github/scripts/*.sh \
+    r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/run \
+    r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/finish scripts/check.sh tests/apparmor.sh
+run "Ruff check" .github/scripts/pinned.sh ruff check .
+run "Ruff format" .github/scripts/pinned.sh ruff format --check .
 run "Tests" "$PYTEST" -q --cov=r2_archive --cov-report=term-missing:skip-covered --cov-fail-under=97
 
 build() {

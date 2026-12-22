@@ -33,7 +33,8 @@ jobs:
         run: python3 .github/scripts/check-links.py
       - name: Shell scripts
         run: >-
-          shellcheck --shell=bash --severity=warning
+          .github/scripts/pinned.sh shellcheck --shell=bash --severity=warning
+          .github/scripts/*.sh
           r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/run
           r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/finish
           scripts/check.sh
