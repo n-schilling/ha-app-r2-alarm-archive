@@ -61,7 +61,7 @@ run "Links of the README and the documents" python3 .github/scripts/check-links.
 if command -v shellcheck > /dev/null; then
     run "Shell scripts" shellcheck --shell=bash --severity=warning \
         r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/run \
-        r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/finish scripts/check.sh
+        r2_alarm_archive/rootfs/etc/s6-overlay/s6-rc.d/archive/finish scripts/check.sh tests/apparmor.sh
 else
     skipped+=("Shell scripts (no shellcheck)")
 fi
@@ -88,6 +88,8 @@ else
     run "Build" build
     if [[ " ${failed[*]-} " != *" Build "* ]]; then
         run "Start without options" start_without_options
+        # Under the profile only with AppArmor in the kernel (CI); else the same run without it
+        run "AppArmor profile" tests/apparmor.sh r2-alarm-archive:check
         if [[ -x .venv-shots/bin/python ]]; then
             run "Page" .venv-shots/bin/python scripts/screenshots.py --image r2-alarm-archive:check
         else
