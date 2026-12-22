@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import contextlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import UTC, date, datetime
 import json
 import logging
@@ -19,7 +19,9 @@ import os
 from pathlib import Path
 import shutil
 import time
-from typing import Any, TypedDict
+from typing import Any, TypedDict, TypeIs
+
+from .archive import PREFIX, key_day, valid_key
 
 LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +39,7 @@ def write_atomic(path: Path, data: bytes) -> None:
 class Item:
     seq: int
     key: str  # object key in the bucket
-    kind: str  # "log", "snapshots" or "summaries"
+    kind: str  # "log" or "snapshots"
     day: str  # local date YYYY-MM-DD the object belongs to
     content_type: str
     size: int
@@ -51,10 +53,61 @@ class Quarantined:
     moved: float  # epoch seconds when it was set aside
 
 
+# The content type of an object by the end of its key
+CONTENT_TYPES = {
+    ".json": "application/json",
+    ".json.gz": "application/gzip",
+    ".jpg": "image/jpeg",
+}
+YEAR_3000 = 32503680000
+
+
+class EntryError(Exception):
+    """A queued object is damaged: its meta file or the body that goes with it."""
+
+
+def _content_type(key: str) -> str | None:
+    return next((t for end, t in CONTENT_TYPES.items() if key.endswith(end)), None)
+
+
+def entry_damage(raw: object) -> str | None:
+    """What is wrong with the content of a meta file, None when nothing is: it has
+    the fields of Item (without seq), with the values the app writes. Only
+    `queued` may be missing: version 0.1.0 did not write it."""
+    if not isinstance(raw, dict):
+        return "no JSON object"
+    names = {field.name for field in fields(Item)} - {"seq"}
+    if lost := names - {"queued"} - raw.keys():
+        return f"{', '.join(sorted(lost))} missing"
+    if unknown := raw.keys() - names:
+        return f"unknown fields {', '.join(sorted(unknown))}"
+    key, kind, queued = raw["key"], raw["kind"], raw.get("queued", 0)
+    if not isinstance(key, str) or not valid_key(key):
+        return "wrong content in key"
+    wrong = [
+        name
+        for name, good in (
+            # Summaries go straight to R2, they never wait here
+            ("kind", kind in ("log", "snapshots") and key.startswith(PREFIX[kind])),
+            ("day", isinstance(raw["day"], str) and raw["day"] == key_day(key)),
+            ("content_type", raw["content_type"] == _content_type(key)),
+            ("size", _is_count(raw["size"])),
+            ("queued", _is_number(queued) and 0 <= queued < YEAR_3000),
+        )
+        if not good
+    ]
+    return f"wrong content in {', '.join(wrong)}" if wrong else None
+
+
 class Queue:
+    """The waiting objects. At the start every entry is checked: a damaged one goes
+    to the quarantine. One that cannot be read right now (a disk error) says
+    nothing about its content: it stays where it is, counts as waiting, and
+    retry() reads it again."""
+
     def __init__(self, folder: Path, quarantine: Path | None = None) -> None:
         self._folder = folder
-        # Where unreadable entries go: a folder the user can reach, to look at
+        # Where damaged entries go: a folder the user can reach, to look at
         # them and delete them by hand
         self.quarantine = quarantine or folder / "quarantine"
         folder.mkdir(parents=True, exist_ok=True)
@@ -66,36 +119,110 @@ class Queue:
             if body.stem not in metas:
                 body.unlink()
         self._items: dict[int, Item] = {}
+        self._keys: set[str] = set()
+        self._unread: dict[Path, float] = {}  # meta files still to be read, since when
         for meta in folder.glob("*.json"):
-            try:
-                raw = json.loads(meta.read_text())
-                item = Item(seq=int(meta.stem), **raw)
-                if not meta.with_suffix(".bin").is_file():
-                    raise FileNotFoundError("its body file is missing")
-            except (OSError, ValueError, TypeError) as err:
-                # Never drop queued data: set it aside for a look by hand
-                self._quarantine(meta, err)
-                continue
+            self._load(meta)
+        # Never a number whose files are still there
+        taken = [int(p.stem) for p in self._unread if p.stem.isdecimal()]
+        self._next = max([*self._items, *taken], default=0) + 1
+
+    def _load(self, meta: Path) -> None:
+        """Takes an entry of the folder into the queue, or sets it aside."""
+        try:
+            item = self._read(meta)
+        except EntryError as err:
+            if self._quarantine(meta, err):
+                self._unread.pop(meta, None)
+            else:
+                self._unread.setdefault(meta, time.time())
+        except OSError as err:
+            LOGGER.error("Queued object %s cannot be read (%s); it stays queued", meta.stem, err)
+            self._unread.setdefault(meta, time.time())
+        else:
+            self._unread.pop(meta, None)
             self._items[item.seq] = item
-        self._keys = {item.key for item in self._items.values()}
-        self._next = max(self._items, default=0) + 1
+            self._keys.add(item.key)
 
-    def _quarantine(self, meta: Path, err: Exception) -> None:
+    def _read(self, meta: Path) -> Item:
+        """The entry of a meta file: EntryError when it is damaged, OSError when it
+        cannot be read."""
+        # The number names the files, so it has to be the one add() gave
+        seq = int(meta.stem) if meta.stem.isdecimal() else 0
+        if seq < 1 or meta.stem != f"{seq:010d}":
+            raise EntryError("its name is no number of the queue")
+        content = meta.read_bytes()
+        try:
+            raw = json.loads(content)
+        except ValueError as err:
+            raise EntryError(f"no valid JSON: {err}") from err
+        if wrong := entry_damage(raw):
+            raise EntryError(wrong)
+        try:
+            size = meta.with_suffix(".bin").stat().st_size
+        except FileNotFoundError:
+            raise EntryError("its body file is missing") from None
+        if size != raw["size"]:
+            raise EntryError(f"its body has {size} bytes, not {raw['size']}")
+        return Item(seq=seq, **{"queued": meta.stat().st_mtime, **raw})
+
+    def retry(self) -> None:
+        """Reads the entries again that could not be read so far."""
+        for meta in list(self._unread):
+            self._load(meta)
+
+    def unread(self) -> dict[str, float]:
+        """Entries that could not be read so far: file name -> since when."""
+        return {meta.name: since for meta, since in self._unread.items()}
+
+    def _quarantine(self, meta: Path, err: Exception) -> bool:
+        """Moves an entry to the quarantine; False when that fails, then it stays."""
         folder = self.quarantine
-        folder.mkdir(parents=True, exist_ok=True)
-        for path in (meta, meta.with_suffix(".bin")):
-            if path.exists():
-                # Another file system possibly: copy, then remove
-                shutil.copy2(path, folder / path.name)
-                path.unlink()
-                os.utime(folder / path.name)
-        LOGGER.error("Queued object %s is unreadable (%s); moved to %s", meta.stem, err, folder)
+        copies: list[Path] = []
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            found = [meta]
+            body = meta.with_suffix(".bin")
+            with contextlib.suppress(FileNotFoundError):
+                body.stat()  # not exists(): that takes a disk error for "not there"
+                found.append(body)
+            # The numbers start again with an empty queue: keep what lies there
+            name = meta.stem
+            number = 1
+            while any((folder / f"{name}{path.suffix}").exists() for path in (meta, body)):
+                number += 1
+                name = f"{meta.stem}-{number}"
+            for path in found:
+                # Another file system possibly: copy both, then remove
+                copies.append(folder / f"{name}{path.suffix}")
+                shutil.copy2(path, copies[-1])
+                os.utime(copies[-1])
+            meta.unlink()  # a body left alone goes with the next start
+        except OSError as failed:
+            for copy in copies:
+                with contextlib.suppress(OSError):
+                    copy.unlink(missing_ok=True)
+            LOGGER.error(
+                "Queued object %s is damaged (%s), but cannot be moved to %s (%s); it stays queued",
+                meta.stem,
+                err,
+                folder,
+                failed,
+            )
+            return False
+        with contextlib.suppress(OSError):
+            body.unlink(missing_ok=True)
+        LOGGER.error("Queued object %s is damaged (%s); moved to %s", meta.stem, err, folder)
+        return True
 
-    def set_aside(self, item: Item, err: Exception) -> None:
-        """Moves a queued object whose body cannot be read to the quarantine."""
-        self._quarantine(self._folder / f"{item.seq:010d}.json", err)
+    def set_aside(self, item: Item, err: Exception) -> bool:
+        """Moves a queued object whose body is gone to the quarantine; False when
+        that fails."""
+        if not self._quarantine(self._folder / f"{item.seq:010d}.json", err):
+            return False
         self._items.pop(item.seq, None)
         self._keys.discard(item.key)
+        return True
 
     def quarantined(self) -> list[Quarantined]:
         """What lies in the quarantine; gone once the user deletes it."""
@@ -113,7 +240,7 @@ class Queue:
         return out
 
     def __len__(self) -> int:
-        return len(self._items)
+        return len(self._items) + len(self._unread)
 
     def __contains__(self, key: str) -> bool:
         return key in self._keys
@@ -147,7 +274,8 @@ class Queue:
 
     def oldest(self) -> float | None:
         """When the longest waiting object was queued."""
-        return min((item.queued for item in self._items.values()), default=None)
+        since = [item.queued for item in self._items.values()]
+        return min([*since, *self._unread.values()], default=None)
 
     def days(self) -> set[str]:
         return {item.day for item in self._items.values()}
@@ -190,8 +318,12 @@ def _is_moment(value: object) -> bool:
         return False
 
 
+def _is_number(value: object) -> TypeIs[int | float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def _is_epoch(value: object) -> bool:
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
+    if not _is_number(value):
         return False
     try:
         datetime.fromtimestamp(value - 1, UTC)

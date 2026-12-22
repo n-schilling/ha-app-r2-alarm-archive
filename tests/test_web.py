@@ -427,6 +427,13 @@ async def test_times_before_home_assistant_is_connected(
         time.tzset()
 
 
+async def test_unreadable_entry_on_queue_page(client, monkeypatch):
+    c, archive = client[0], client[1]
+    monkeypatch.setattr(archive.queue, "unread", lambda: {"0000000005.json": 1793441853.0})
+    page = await text(c, "/?tab=queue")
+    assert "0000000005.json" in page and "min)" in page
+
+
 async def test_quarantine_on_queue_page(client):
     c, archive, _ = client
     archive.queue.quarantine.mkdir(parents=True)

@@ -2,6 +2,16 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.6] - 2026-12-22
+
+### Fixed
+
+- A damaged entry of the queue is found at the start of the app: every field of its description and the size of its content are checked, and a bad one goes to the quarantine with the reason in the log. Before, a wrong value (e.g. an invalid day) was noticed only later, where it could stop uploads or summaries. The other entries go on as usual
+- An entry that cannot be read because of a disk error is no longer taken for a damaged one, and no longer ends the app: it stays in the queue, the log says so, and the app reads it again every 5 minutes. After 15 minutes *Archiving* turns off, as for every object that waits too long
+- An entry that cannot be moved to the quarantine (e.g. a full disk) stays in the queue instead of ending the app
+- A new entry in the quarantine no longer replaces an older one of the same number
+- Objects still waiting from version 0.1.0 are uploaded instead of going to the quarantine
+
 ## [1.5.5] - 2026-12-22
 
 ### Fixed

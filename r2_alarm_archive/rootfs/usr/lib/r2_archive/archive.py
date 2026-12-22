@@ -40,13 +40,13 @@ SECRET_ATTRIBUTES = ("access_token", "entity_picture")
 
 # The keys the app writes, and nothing else: a key read back from the bucket
 # reaches the web page and the ZIP export only when it has this form
-_DAY = r"(?P<y>\d{4})/(?P<m>\d{2})/(?P<d>\d{2})/"
-_STAMP = r"\d{8}T\d{6}\.\d{6}Z"
-LOG_KEY = re.compile(rf"^protokoll/{_DAY}{_STAMP}_[0-9a-f]{{8}}\.json$")
+_DAY = r"(?P<y>[0-9]{4})/(?P<m>[0-9]{2})/(?P<d>[0-9]{2})/"
+_STAMP = r"[0-9]{8}T[0-9]{6}\.[0-9]{6}Z"
+LOG_KEY = re.compile(rf"^protokoll/{_DAY}{_STAMP}_[0-9a-f]{{8}}\.json\Z")
 SNAPSHOT_FOLDER = re.compile(
-    rf"^snapshots/{_DAY}{_STAMP}_(?:{'|'.join((*PANEL_STATES, REQUEST))})$"
+    rf"^snapshots/{_DAY}{_STAMP}_(?:{'|'.join((*PANEL_STATES, REQUEST))})\Z"
 )
-SNAPSHOT_FILE = re.compile(r"^(?:meta\.json|zustand\.json\.gz|kamera_[a-z0-9_]+\.jpg)$")
+SNAPSHOT_FILE = re.compile(r"^(?:meta\.json|zustand\.json\.gz|kamera_[a-z0-9_]+\.jpg)\Z")
 
 
 class LogEntry(TypedDict):

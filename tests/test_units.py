@@ -3,11 +3,19 @@ queue in /data."""
 
 from datetime import UTC, datetime
 import json
+import os
+from pathlib import Path
 
 import pytest
 
 from conftest import BERLIN, make_config, options, unzip
-from r2_archive import archive as a, config as cfg_module, discovery as d, guard as guard_module
+from r2_archive import (
+    archive as a,
+    config as cfg_module,
+    discovery as d,
+    guard as guard_module,
+    store,
+)
 from r2_archive.app import first_error, zone_of
 from r2_archive.cloudflare import CloudflareError, Usage, parse_usage
 from r2_archive.guard import LIMITS, Guard
@@ -314,21 +322,25 @@ def test_describe_rules():
 
 
 # --- Queue and state ---------------------------------------------------------------
+K1, K2, K3 = (f"protokoll/2026/10/31/20261031T10173{n}.250000Z_0a1b2c3{n}.json" for n in (1, 2, 3))
+PICTURE = "snapshots/2026/10/30/20261030T101733.250000Z_armed_away/kamera_haustuer.jpg"
+
+
 def test_queue_survives_a_restart(tmp_path):
     queue = Queue(tmp_path / "q")
-    assert queue.add("k1", "log", "2026-10-31", b"one", "application/json")
-    assert not queue.add("k1", "log", "2026-10-31", b"again", "application/json")
-    queue.add("k2", "snapshots", "2026-10-30", b"two", "image/jpeg")
+    assert queue.add(K1, "log", "2026-10-31", b"one", "application/json")
+    assert not queue.add(K1, "log", "2026-10-31", b"again", "application/json")
+    queue.add(PICTURE, "snapshots", "2026-10-30", b"two", "image/jpeg")
     # A body without meta file: the crash came before the item existed
     (tmp_path / "q" / "0000000099.bin").write_bytes(b"half")
     (tmp_path / "q" / ".0000000100.json.tmp").write_bytes(b"{")
     again = Queue(tmp_path / "q")
-    assert [i.key for i in again.items()] == ["k1", "k2"] and "k2" in again
+    assert [i.key for i in again.items()] == [K1, PICTURE] and PICTURE in again
     assert again.body(again.items()[1]) == b"two" and again.days() == {"2026-10-31", "2026-10-30"}
     assert not (tmp_path / "q" / "0000000099.bin").exists()
     again.done(again.items()[0])
-    assert [i.key for i in Queue(tmp_path / "q").items()] == ["k2"]
-    assert again.add("k3", "log", "2026-10-31", b"three", "text/plain")
+    assert [i.key for i in Queue(tmp_path / "q").items()] == [PICTURE]
+    assert again.add(K3, "log", "2026-10-31", b"three", "application/json")
     assert [i.seq for i in again.items()] == [2, 3]
     assert again.oldest() == min(i.queued for i in again.items())
     assert Queue(tmp_path / "empty").oldest() is None
@@ -582,11 +594,11 @@ def test_guard_keeps_own_operations_until_the_analytics_show_them():
 def test_queue_entry_without_body_is_set_aside(tmp_path):
     kept = tmp_path / "kept"
     queue = Queue(tmp_path / "q", kept)
-    queue.add("k1", "log", "2026-10-31", b"one", "application/json")
-    queue.add("k2", "log", "2026-10-31", b"two", "application/json")
+    queue.add(K1, "log", "2026-10-31", b"one", "application/json")
+    queue.add(K2, "log", "2026-10-31", b"two", "application/json")
     (tmp_path / "q" / "0000000001.bin").unlink()
     again = Queue(tmp_path / "q", kept)
-    assert [i.key for i in again.items()] == ["k2"]
+    assert [i.key for i in again.items()] == [K2]
     assert [q.name for q in again.quarantined()] == ["0000000001.json"]
     # Gone while the app runs: set aside on the way to R2
     item = again.items()[0]
@@ -594,7 +606,7 @@ def test_queue_entry_without_body_is_set_aside(tmp_path):
     with pytest.raises(OSError):
         again.body(item)
     again.set_aside(item, FileNotFoundError("gone"))
-    assert len(again) == 0 and "k2" not in again
+    assert len(again) == 0 and K2 not in again
     assert [q.name for q in again.quarantined()] == ["0000000001.json", "0000000002.json"]
 
 
@@ -610,3 +622,200 @@ def test_state_index(tmp_path):
     state.save()
     again = State(tmp_path / "s.json")
     assert again.has("2026-10-31", "b") and again.data["uploaded"]["2026-10-31"] == ["a", "b"]
+
+
+# --- Damaged and unreadable queue entries ------------------------------------------
+META = {
+    "key": K1,
+    "kind": "log",
+    "day": "2026-10-31",
+    "content_type": "application/json",
+    "size": 3,
+    "queued": 1793441853.25,
+}
+SNAPSHOT = {"kind": "snapshots", "day": "2026-10-30"}
+FOLDER = PICTURE.rsplit("/", 1)[0]
+
+
+def put_entry(folder, meta, name="0000000001", body=b"one"):
+    folder.mkdir(exist_ok=True)
+    (folder / f"{name}.bin").write_bytes(body)
+    content = meta if isinstance(meta, bytes) else json.dumps(meta).encode()
+    (folder / f"{name}.json").write_bytes(content)
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        META,
+        {**META, "queued": 1793441853},
+        {**META, **SNAPSHOT, "key": PICTURE, "content_type": "image/jpeg"},
+        {**META, **SNAPSHOT, "key": f"{FOLDER}/kamera_a_2.jpg", "content_type": "image/jpeg"},
+        {**META, **SNAPSHOT, "key": f"{FOLDER}/meta.json"},
+        {
+            **META,
+            **SNAPSHOT,
+            "key": f"{FOLDER.replace('armed_away', 'request')}/zustand.json.gz",
+            "content_type": "application/gzip",
+        },
+    ],
+)
+def test_queue_entry_of_every_kind_is_kept(tmp_path, caplog, meta):
+    put_entry(tmp_path / "q", meta)
+    (item,) = Queue(tmp_path / "q").items()
+    assert {name: getattr(item, name) for name in meta} == meta and item.seq == 1
+    assert not caplog.records
+
+
+def test_queue_entry_of_0_1_0_is_kept(tmp_path, caplog):
+    """It has no `queued`: the time of the file takes its place."""
+    put_entry(tmp_path / "q", {k: v for k, v in META.items() if k != "queued"})
+    os.utime(tmp_path / "q" / "0000000001.json", (1000, 1000))
+    queue = Queue(tmp_path / "q")
+    assert [i.key for i in queue.items()] == [K1] and queue.oldest() == 1000
+    assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    "meta, wrong",
+    [
+        (b"", "no valid JSON"),
+        (b"\xff\x00", "no valid JSON"),
+        (b"[]", "no JSON object"),
+        ({k: v for k, v in META.items() if k != "day"}, "day missing"),
+        ({**META, "seq": 7}, "unknown fields seq"),
+        *(
+            ({**META, field: value}, f"wrong content in {field}")
+            for field, value in (
+                ("key", 5),
+                ("key", None),
+                ("key", ""),
+                ("key", "../other-bucket/x.json"),
+                ("key", "protokoll/2026/10/31/../../../../x.json"),
+                ("key", "/etc/passwd"),
+                ("key", K1 + "\n"),
+                ("key", K1.replace("/10/31/", "/13/31/")),
+                ("key", "zusammenfassung/2026/10/2026-10-31.txt/"),
+                ("kind", "snapshots"),
+                ("kind", "summaries"),
+                ("kind", ["log"]),
+                ("day", "2026-10-30"),
+                ("day", "31.10.2026"),
+                ("day", 20261031),
+                ("day", None),
+                ("content_type", "image/jpeg"),
+                ("content_type", "application/json\r\nx-evil: 1"),
+                ("content_type", None),
+                ("size", "3"),
+                ("size", -1),
+                ("size", True),
+                ("size", 3.0),
+                ("queued", "yesterday"),
+                ("queued", None),
+                ("queued", True),
+                ("queued", -1),
+                ("queued", 1e300),
+                ("queued", float("nan")),
+            )
+        ),
+        ({**META, "size": 4}, "its body has 3 bytes, not 4"),
+    ],
+)
+def test_damaged_queue_entry_goes_to_the_quarantine(tmp_path, caplog, meta, wrong):
+    put_entry(tmp_path / "q", meta)
+    put_entry(tmp_path / "q", {**META, "key": K2}, "0000000002")
+    before = (tmp_path / "q" / "0000000001.json").read_bytes()
+    queue = Queue(tmp_path / "q", tmp_path / "kept")
+    assert [i.key for i in queue.items()] == [K2] and len(queue) == 1
+    assert (tmp_path / "kept" / "0000000001.json").read_bytes() == before
+    assert (tmp_path / "kept" / "0000000001.bin").read_bytes() == b"one"
+    (record,) = caplog.records
+    assert wrong in record.getMessage() and "0000000001" in record.getMessage()
+
+
+@pytest.mark.parametrize("name", ["1", "0000000000", "-000000001", "00000000_1", "notes"])
+def test_queue_entry_with_a_wrong_number_goes_to_the_quarantine(tmp_path, name):
+    """The number names the files to read and to delete later."""
+    put_entry(tmp_path / "q", META, name)
+    queue = Queue(tmp_path / "q", tmp_path / "kept")
+    assert len(queue) == 0
+    assert [q.name for q in queue.quarantined()] == [f"{name}.bin", f"{name}.json"]
+
+
+def test_quarantine_replaces_nothing(tmp_path):
+    """The numbers start again once the queue is empty."""
+    for body in (b"one", b"two", b"three"):
+        put_entry(tmp_path / "q", b"{", body=body)
+        queue = Queue(tmp_path / "q", tmp_path / "kept")
+    kept = {p.name: p.read_bytes() for p in (tmp_path / "kept").glob("*.bin")}
+    assert kept == {
+        "0000000001.bin": b"one",
+        "0000000001-2.bin": b"two",
+        "0000000001-3.bin": b"three",
+    }
+    assert len(queue.quarantined()) == 6
+
+
+def failing(monkeypatch, name, *paths):
+    """Path.<name> of these files fails like a bad disk, whatever way it is called."""
+    original = getattr(Path, name)
+
+    def fail(self, *args, **kwargs):
+        if self in paths:
+            raise OSError(5, "Input/output error")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, name, fail)
+
+
+@pytest.mark.parametrize("suffix, how", [(".json", "read"), (".bin", "stat")])
+def test_unreadable_queue_entry_stays(tmp_path, monkeypatch, caplog, suffix, how):
+    """A disk error says nothing about the content: the entry waits for a better day."""
+    folder = tmp_path / "q"
+    put_entry(folder, META, "0000000005")
+    put_entry(folder, {**META, "key": K2}, "0000000002")
+    bad = folder / f"0000000005{suffix}"
+    with monkeypatch.context() as broken_disk:
+        for name in ("read_text", "read_bytes") if how == "read" else ("stat",):
+            failing(broken_disk, name, bad)
+        queue = Queue(folder, tmp_path / "kept")
+        assert [i.key for i in queue.items()] == [K2] and len(queue) == 2
+        assert list(queue.unread()) == ["0000000005.json"]
+        assert "cannot be read" in caplog.text and not (tmp_path / "kept").exists()
+        # Its number stays taken: nothing new is written over it
+        assert queue.add(K3, "log", "2026-10-31", b"new", "application/json")
+        assert [i.seq for i in queue.items()] == [2, 6]
+        since = queue.unread()["0000000005.json"]
+        queue.retry()
+        assert queue.unread() == {"0000000005.json": since}
+        for item in queue.items():
+            queue.done(item)
+        assert queue.oldest() == since
+    queue.retry()
+    assert [i.key for i in queue.items()] == [K1] and queue.unread() == {}
+    assert queue.body(queue.items()[0]) == b"one" and K1 in queue
+
+
+@pytest.mark.parametrize("what", ["copy", "body"])
+def test_damaged_queue_entry_that_cannot_be_moved_stays(tmp_path, monkeypatch, caplog, what):
+    folder = tmp_path / "q"
+    put_entry(folder, b"{")
+    with monkeypatch.context() as broken_disk:
+        if what == "copy":
+            original = store.shutil.copy2
+
+            def full(source, target):
+                original(source, target)
+                if source.suffix == ".bin":
+                    raise OSError(28, "No space left on device")
+
+            broken_disk.setattr(store.shutil, "copy2", full)
+        else:
+            failing(broken_disk, "stat", folder / "0000000001.bin")
+        queue = Queue(folder, tmp_path / "kept")
+        assert len(queue) == 1 and queue.items() == [] and queue.quarantined() == []
+        assert "cannot be moved" in caplog.text
+    assert sorted(p.name for p in folder.iterdir()) == ["0000000001.bin", "0000000001.json"]
+    queue.retry()
+    assert len(queue) == 0
+    assert [q.name for q in queue.quarantined()] == ["0000000001.bin", "0000000001.json"]

@@ -6,6 +6,7 @@ import contextlib
 from datetime import UTC, datetime, timedelta
 import json
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -871,6 +872,92 @@ async def test_missing_body_does_not_stop_the_uploads(tmp_path):
         await settle(lambda: not len(archive.queue))
         assert not tasks[0].done()
     assert list(r2.objects) == ["protokoll/2026/10/31/b.json"]
+    assert archive.health() == ["1 objects in quarantine"]
+
+
+def _put_queued(tmp_path, seq, key, day, body=b"x"):
+    folder = tmp_path / "queue"
+    folder.mkdir(exist_ok=True)
+    (folder / f"{seq:010d}.bin").write_bytes(body)
+    meta = {
+        "key": key,
+        "kind": "log",
+        "day": day,
+        "content_type": "application/json",
+        "size": len(body),
+        "queued": app_module.clock_time.time(),
+    }
+    (folder / f"{seq:010d}.json").write_text(json.dumps(meta))
+
+
+GOOD_KEY = "protokoll/2026/10/31/20261031T101733.250000Z_0a1b2c3d.json"
+OTHER_KEY = "protokoll/2026/10/31/20261031T101734.250000Z_0a1b2c3d.json"
+
+
+async def test_start_with_a_damaged_queue_entry_uploads_the_rest(tmp_path):
+    """An invalid day reached the state before and broke the summaries."""
+    _put_queued(tmp_path, 1, OTHER_KEY, "someday")
+    _put_queued(tmp_path, 2, GOOD_KEY, "2026-10-31")
+    archive, _, r2, _, clock = build(tmp_path)
+    archive.ha_connected = True
+    async with running(archive.upload_loop()) as tasks:
+        await settle(lambda: not len(archive.queue))
+        assert not tasks[0].done()
+    assert list(r2.objects) == [GOOD_KEY]
+    assert archive.state.data["uploaded"] == {"2026-10-31": [GOOD_KEY]}
+    assert archive._summary_days(clock().date()) is not None
+    assert archive.health() == ["1 objects in quarantine"]
+
+
+@pytest.mark.parametrize("suffix", [".json", ".bin"])
+async def test_unreadable_queue_entry_is_uploaded_later(tmp_path, monkeypatch, suffix):
+    """A disk error at the start or on the way to R2 stops nothing and loses nothing."""
+    monkeypatch.setattr(app_module, "READ_AGAIN", 0.05)
+    _put_queued(tmp_path, 1, OTHER_KEY, "2026-10-31")
+    _put_queued(tmp_path, 2, GOOD_KEY, "2026-10-31")
+    bad = tmp_path / "queue" / f"0000000001{suffix}"
+    broken = True
+
+    def failing(original):
+        def read(self, *args, **kwargs):
+            if broken and self == bad:
+                raise OSError(5, "Input/output error")
+            return original(self, *args, **kwargs)
+
+        return read
+
+    for name in ("read_bytes", "read_text"):
+        monkeypatch.setattr(Path, name, failing(getattr(Path, name)))
+    archive, _, r2, _, _ = build(tmp_path)
+    archive.ha_connected = True
+    async with running(archive.upload_loop()) as tasks:
+        await settle(lambda: len(archive.queue) == 1)
+        await asyncio.sleep(0.12)  # tried again, still unreadable
+        assert list(r2.objects) == [GOOD_KEY] and len(archive.queue) == 1
+        assert not tasks[0].done() and archive.queue.quarantined() == []
+        oldest = archive.queue.oldest()
+        with monkeypatch.context() as later:
+            later.setattr(app_module.clock_time, "time", lambda: oldest + 16 * 60)
+            assert archive.health() == ["1 objects waiting, the oldest for 16 min"]
+        broken = False
+        await settle(lambda: not len(archive.queue))
+    assert set(r2.objects) == {GOOD_KEY, OTHER_KEY}
+    assert archive.health() == []
+
+
+async def test_missing_body_that_cannot_be_set_aside_stops_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "READ_AGAIN", 0.05)
+    _put_queued(tmp_path, 1, OTHER_KEY, "2026-10-31")
+    _put_queued(tmp_path, 2, GOOD_KEY, "2026-10-31")
+    archive, _, r2, _, _ = build(tmp_path)
+    archive.ha_connected = True
+    archive.queue.quarantine.write_text("in the way")  # no folder can be made here
+    (tmp_path / "queue" / "0000000001.bin").unlink()
+    async with running(archive.upload_loop()) as tasks:
+        await settle(lambda: len(archive.queue) == 1)
+        assert list(r2.objects) == [GOOD_KEY] and not tasks[0].done()
+        archive.queue.quarantine.unlink()
+        await settle(lambda: not len(archive.queue))
     assert archive.health() == ["1 objects in quarantine"]
 
 

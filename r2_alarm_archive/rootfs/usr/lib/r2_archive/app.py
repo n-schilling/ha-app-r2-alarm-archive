@@ -49,6 +49,8 @@ TOKEN_INTERVAL = 24 * 3600
 TOKEN_WARN = timedelta(days=14)
 # The state file is written at the latest this long after an upload, or when the queue is empty
 SAVE_EVERY = 5.0
+# A queued object that cannot be read (a disk error) is tried again after this long
+READ_AGAIN = 300.0
 
 # Why archiving does not work, in English for the MQTT attribute; the web page
 # translates them by their code
@@ -138,6 +140,7 @@ class Archive:
         self.token_expiry: datetime | None = None  # None: it never expires
         self.changed = asyncio.Event()  # a status value changed
         self._wake = asyncio.Event()  # the queue has something new
+        self._later: dict[int, float] = {}  # queued objects to read again, from when on
         self._ready = asyncio.Event()  # the time zone is known
         self._restored = asyncio.Event()  # the index is there, or was read from R2
         self._series: set[asyncio.Task[None]] = set()  # picture series still being taken
@@ -255,16 +258,23 @@ class Archive:
         uploaded: list[Item] = []  # in R2, not yet in the saved state
         since = 0.0
         loop = asyncio.get_running_loop()
+        retry_at = loop.time() + READ_AGAIN
         try:
             while True:
+                if loop.time() >= retry_at:
+                    retry_at = loop.time() + READ_AGAIN
+                    if self.queue.unread():
+                        self.queue.retry()
+                        self._changed()
                 if uploaded and loop.time() - since >= SAVE_EVERY:
                     self._save_uploaded(uploaded)
-                waiting = {item.seq for item in uploaded}
+                self._later = {seq: at for seq, at in self._later.items() if at > loop.time()}
+                waiting = {item.seq for item in uploaded} | self._later.keys()
                 items = [item for item in self.queue.items() if item.seq not in waiting]
                 if not items:
                     self._save_uploaded(uploaded)
-                    self._wake.clear()
-                    await self._wake.wait()
+                    # What is left could not be read
+                    await self._sleep_or_wake(READ_AGAIN if len(self.queue) else None)
                     continue
                 item = items[0]
                 if not uploaded:
@@ -289,8 +299,8 @@ class Archive:
 
     async def _upload(self, item: Item, failures: int) -> bool | None:
         """One upload: True when R2 has the object, False when the upload
-        failed (after the backoff delay), None when it waits for the guard or
-        the item went to the quarantine."""
+        failed (after the backoff delay), None when it waits for the guard, the
+        item went to the quarantine or cannot be read for now."""
         loop_now = asyncio.get_running_loop().time()
         if not self.guard.allows(loop_now, utc_month(self.now()), class_a=1, storage=item.size):
             self._changed()
@@ -299,8 +309,15 @@ class Archive:
         try:
             body = self.queue.body(item)
         except OSError as err:
-            # The body file is gone or broken: set it aside instead of blocking the queue
-            self.queue.set_aside(item, err)
+            # Gone: set it aside. A disk error says nothing about the content: try
+            # it again later. Neither blocks the rest of the queue
+            if not isinstance(err, FileNotFoundError):
+                LOGGER.error(
+                    "Queued object %010d cannot be read (%s); it stays queued", item.seq, err
+                )
+                self._later[item.seq] = loop_now + READ_AGAIN
+            elif not self.queue.set_aside(item, err):
+                self._later[item.seq] = loop_now + READ_AGAIN
             self._changed()
             return None
         try:
@@ -347,7 +364,7 @@ class Archive:
             else:
                 await asyncio.sleep(60)
 
-    async def _sleep_or_wake(self, seconds: float) -> None:
+    async def _sleep_or_wake(self, seconds: float | None) -> None:
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(seconds):
                 self._wake.clear()

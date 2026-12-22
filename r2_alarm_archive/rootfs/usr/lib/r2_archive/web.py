@@ -1233,6 +1233,10 @@ class Web:
             f'<div class="opt">{html.escape(i.kind)}</div><div class="n">{size_text(i.size, self.lang)}</div>'
             f"<div>{self.when(datetime.fromtimestamp(i.queued, UTC))} ({int((now - i.queued) // 60)} min)</div></div>"
             for i in self.archive.queue.items()
+        ] + [
+            f'<div class="row"><div>{html.escape(name)}</div><div class="opt"></div><div class="n"></div>'
+            f"<div>{self.when(datetime.fromtimestamp(since, UTC))} ({int((now - since) // 60)} min)</div></div>"
+            for name, since in self.archive.queue.unread().items()
         ]
         table = self.table(
             "queue",
