@@ -440,7 +440,7 @@ async def test_quarantine_on_queue_page(client):
     (archive.queue.quarantine / "0000000007.json").write_text("kaputt")
     page = await text(c, "/?tab=queue")
     assert "Quarantäne" in page and "0000000007.json" in page
-    assert "/addon_configs/local_r2_alarm_archive/quarantine" in page
+    assert "/app_configs/local_r2_alarm_archive/quarantine" in page
     assert "1 Objekte in Quarantäne" in await text(c, "/?tab=overview")
 
 

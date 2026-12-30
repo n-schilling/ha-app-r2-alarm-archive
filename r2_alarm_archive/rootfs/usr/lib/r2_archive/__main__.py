@@ -27,7 +27,7 @@ from .web import Cache, Web, host_slug
 
 LOGGER = logging.getLogger("r2_archive")
 DATA = Path("/data")
-# The app's folder in /addon_configs, which the user can reach
+# The app's folder in /app_configs, which the user can reach
 PUBLIC = Path("/config")
 # The MQTT payload Home Assistant shows as unknown
 UNKNOWN = "None"

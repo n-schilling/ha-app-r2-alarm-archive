@@ -1251,7 +1251,7 @@ class Web:
         )
         if kept := self.archive.queue.quarantined():
             where = (
-                f"/addon_configs/{self.slug}/quarantine"
+                f"/app_configs/{self.slug}/quarantine"
                 if self.slug
                 else str(self.archive.queue.quarantine)
             )

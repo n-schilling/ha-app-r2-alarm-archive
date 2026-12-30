@@ -190,7 +190,7 @@ fi
 echo "ok: the archive runs as user r2archive"
 [ "$(stat -c %U /data/state.json)" = r2archive ] || fail "/data/state.json belongs to $(stat -c %U /data/state.json)"
 [ "$(stat -c %U /config)" = r2archive ] || fail "/config belongs to $(stat -c %U /config)"
-echo "ok: /data and the app's folder in /addon_configs belong to r2archive"
+echo "ok: /data and the app's folder in /app_configs belong to r2archive"
 INSIDE
 
 echo "--- the page, through the ingress address"

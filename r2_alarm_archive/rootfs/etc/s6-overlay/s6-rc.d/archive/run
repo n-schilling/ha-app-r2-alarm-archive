@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 # ==============================================================================
 # Runs the R2 alarm archive as user r2archive, not as root. The data folder
-# (options, queue, state, cache) and the app's folder in /addon_configs (for
+# (options, queue, state, cache) and the app's folder in /app_configs (for
 # the quarantine) are handed to that user first; the Supervisor writes the
 # options as root. Only what is not that user's yet, so a start does not
 # walk the whole cache.

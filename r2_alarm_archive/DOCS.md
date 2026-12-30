@@ -34,7 +34,7 @@ sequenceDiagram
   - **Home Assistant API** (`homeassistant_api`): read the log, the panel's changes, the states and history for snapshots, the snapshot request events, the camera pictures, the time zone and language, and the names of the users for the page, which shows who changed the panel. The app writes nothing to Home Assistant.
   - **MQTT service** (`mqtt: want`): ask the Supervisor for the broker's address and login, for the status entities. *Want*, not *need*: the app also starts without a broker.
   - **Ingress** (`ingress`): its page in Home Assistant, reached only through Home Assistant, for administrators; no port is opened.
-  - **Its folder in `/addon_configs`** (`addon_config`, read and write): only for the [quarantine](#troubleshooting).
+  - **Its folder in `/app_configs`** (`app_config`, read and write): only for the [quarantine](#troubleshooting).
 
   The archive runs as a user of its own; only the start, which hands it the data folder and that folder, runs as root. An AppArmor profile allows only the capabilities, networks, programs and paths the app uses.
 - Recommended: turn on **Watchdog** on the app's page (**Settings → Apps → R2 Alarm Archive**), so Home Assistant starts the app again should it ever stop.
@@ -228,7 +228,7 @@ mode: single
 - **Archiving off with "R2 check failed: … HTTP 403"**, or uploads fail with HTTP 403: the R2 access key is wrong, revoked or not allowed on this bucket.
 - **Queue grows, R2 connection on, Free tier limit reached on**: the account is at 90 % of the free tier; see the attributes of *Free tier usage*.
 - **No entities**: no MQTT broker yet; the log says so once, and the app keeps asking the Supervisor for one.
-- **Objects in quarantine**: a damaged queued object (e.g. a wrong value in its `.json` file after a failing disk, or a `.bin` file that went missing) is never deleted: it goes to `quarantine` in the app's folder in `/addon_configs` (reachable with Samba or an editor app), *Archiving* turns off and names it. Look at the files and delete them; the problem goes with them.
+- **Objects in quarantine**: a damaged queued object (e.g. a wrong value in its `.json` file after a failing disk, or a `.bin` file that went missing) is never deleted: it goes to `quarantine` in the app's folder in `/app_configs` (reachable with Samba or an editor app), *Archiving* turns off and names it. Look at the files and delete them; the problem goes with them.
 - **"Queued object … cannot be read"** in the log: a disk error, which says nothing about the object. It stays in the queue and the app tries again every 5 minutes; everything else is uploaded meanwhile. If it stays that way, check the disk.
 - **"state.json is damaged"** in the log: the app's own record of what it has done could not be used, e.g. after a failing disk. The app starts with an empty one and reads from the bucket what is archived already; changes of the panel while the app was stopped get no snapshot this time. The old file stays as `state.json.broken` in the app's data folder.
 - **"state.json cannot be read"** and the app stops: the file is there, but reading it failed, e.g. because of a disk error. The app leaves it as it is instead of replacing it; start the app again, and check the disk if the message stays.
@@ -248,7 +248,7 @@ mode: single
 
 1. Uninstall it under **Settings → Apps → R2 Alarm Archive → Uninstall**. Its queue, state and cache in `/data` go with it; wait until the queue is empty first if you want everything in the bucket.
 2. The device *R2 Alarm Archive* stays as unavailable: remove it under **Settings → Devices & services → MQTT**.
-3. The folder `/addon_configs/<app>/quarantine`, if there is one, stays until you delete it.
+3. The folder `/app_configs/<app>/quarantine`, if there is one, stays until you delete it.
 4. The bucket and everything in it stay in Cloudflare; delete them there if you want, and revoke the two tokens.
 
 ## Support

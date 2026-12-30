@@ -2,6 +2,12 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.7] - 2026-12-30
+
+### Changed
+
+- The app's folder is mapped with the current type `app_config`, so the Supervisor no longer warns about the legacy type `addon_config`. The folder and its files stay the same; the documentation and the queue page now call it `/app_configs`, as the Supervisor does. Some apps still show it as `/addon_configs`
+
 ## [1.5.6] - 2026-12-22
 
 ### Fixed
