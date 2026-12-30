@@ -17,6 +17,7 @@ import aiomqtt
 import pytest
 
 from conftest import make_config
+from fakes import MqttBroker
 from r2_archive import __main__ as main_module, config as cfg_module, discovery as d
 
 CTX = d.Context(prefix="homeassistant", version="1.2.3", config_url=None)
@@ -76,6 +77,11 @@ class Session:
 
     async def __aexit__(self, *exc):
         return False
+
+    @property
+    async def messages(self):
+        await asyncio.Event().wait()  # none, and no break noticed before the next publish
+        yield
 
     async def publish(self, topic, payload, qos=0, retain=False):
         b = self.broker
@@ -368,6 +374,29 @@ async def test_lost_connection_reconnects_with_discovery_and_all_values(
     # Everything again on the new connection, the value that changed meanwhile included
     sent = dict(second)
     assert sent[d.topic("queue")] == "1" and sent[d.topic("archiving")] == "ON"
+
+
+async def test_broker_restart_is_noticed_without_a_change(tmp_path):
+    """Against a real connection: no value changes, still the app is back with
+    the restarted broker, which has forgotten everything."""
+    mqtt = MqttBroker()
+    await mqtt.start()
+    cfg = make_config(tmp_path, mqtt_host="127.0.0.1", mqtt_port=mqtt.port)
+    task = asyncio.create_task(main_module.mqtt_loop(cfg, Status(), CTX, "slug"))
+    try:
+        await settle(lambda: d.topic("last_upload") in mqtt.retained, 5)
+        await mqtt.stop()
+        mqtt.retained.clear()
+        await mqtt.start()
+        await settle(lambda: d.topic("last_upload") in mqtt.retained, 5)
+        assert mqtt.connects == 2
+        assert mqtt.retained[d.AVAILABILITY] == "online"
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await mqtt.stop()
+    assert mqtt.retained[d.AVAILABILITY] == "offline"
 
 
 async def test_backoff_starts_over_after_a_connection(tmp_path, broker, no_waiting):

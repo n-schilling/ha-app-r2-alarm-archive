@@ -164,3 +164,54 @@ class Clock:
 
 def unzip(body: bytes) -> dict:
     return json.loads(gzip.decompress(body))
+
+
+class MqttBroker:
+    """A real broker on a socket, as small as the MQTT client needs it: it takes
+    connections and retained values, and can be restarted."""
+
+    def __init__(self) -> None:
+        self.port = 0
+        self.connects = 0
+        self.retained: dict[str, str] = {}
+        self._server: asyncio.Server | None = None
+        self._writers: set[asyncio.StreamWriter] = set()
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(self._serve, "127.0.0.1", self.port)
+        self.port = self._server.sockets[0].getsockname()[1]
+
+    async def stop(self) -> None:
+        assert self._server
+        self._server.close()
+        for writer in list(self._writers):
+            writer.close()
+        await self._server.wait_closed()
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._writers.add(writer)
+        try:
+            while True:
+                head = (await reader.readexactly(1))[0]
+                size = shift = 0
+                while True:
+                    byte = (await reader.readexactly(1))[0]
+                    size |= (byte & 0x7F) << shift
+                    shift += 7
+                    if byte < 0x80:
+                        break
+                body = await reader.readexactly(size)
+                if head >> 4 == 1:  # CONNECT
+                    self.connects += 1
+                    writer.write(b"\x20\x02\x00\x00")
+                elif head >> 4 == 3:  # PUBLISH with QoS 1
+                    end = 2 + int.from_bytes(body[:2])
+                    self.retained[body[2:end].decode()] = body[end + 2 :].decode()
+                    writer.write(b"\x40\x02" + body[end : end + 2])
+                elif head >> 4 == 12:  # PINGREQ
+                    writer.write(b"\xd0\x00")
+        except asyncio.IncompleteReadError, ConnectionError:
+            pass
+        finally:
+            self._writers.discard(writer)
+            writer.close()

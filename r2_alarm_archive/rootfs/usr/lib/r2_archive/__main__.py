@@ -61,6 +61,31 @@ async def find_broker(
             failures += 1
 
 
+async def until_lost(mqtt: aiomqtt.Client) -> None:
+    """Raises MqttError as soon as the connection breaks. Without a reader only
+    the next publish would notice, which can be hours away."""
+    async for _ in mqtt.messages:
+        pass  # nothing is subscribed
+
+
+async def send_status(mqtt: aiomqtt.Client, archive: Archive) -> None:
+    """Sends every value once, then those that change."""
+    sent: dict[str, str] = {}
+    while True:
+        archive.changed.clear()
+        for name, value in archive.status().items():
+            text = payload(value)
+            if sent.get(name) != text:
+                await mqtt.publish(d.topic(name), text, qos=1, retain=True)
+                sent[name] = text
+        # Also every minute: the guard's figure ages without an event
+        try:
+            async with asyncio.timeout(60):
+                await archive.changed.wait()
+        except TimeoutError:
+            pass
+
+
 async def mqtt_loop(cfg: cfg_module.Config, archive: Archive, ctx: d.Context, slug: str) -> None:
     will = aiomqtt.Will(d.AVAILABILITY, "offline", qos=1, retain=True)
     failures = 0
@@ -86,31 +111,20 @@ async def mqtt_loop(cfg: cfg_module.Config, archive: Archive, ctx: d.Context, sl
                 await mqtt.publish(d.AVAILABILITY, "online", qos=1, retain=True)
                 for name in d.REMOVED_TOPICS:  # retained values of removed entities
                     await mqtt.publish(d.topic(name), b"", qos=1, retain=True)
-                sent: dict[str, str] = {}
                 try:
-                    while True:
-                        archive.changed.clear()
-                        for name, value in archive.status().items():
-                            text = payload(value)
-                            if sent.get(name) != text:
-                                await mqtt.publish(d.topic(name), text, qos=1, retain=True)
-                                sent[name] = text
-                        # Also every minute: the guard's figure ages without an event
-                        try:
-                            async with asyncio.timeout(60):
-                                await archive.changed.wait()
-                        except TimeoutError:
-                            pass
+                    async with asyncio.TaskGroup() as tasks:
+                        tasks.create_task(until_lost(mqtt))
+                        tasks.create_task(send_status(mqtt, archive))
                 finally:
                     # A regular stop: the last will only covers a dying app
                     with contextlib.suppress(aiomqtt.MqttError):
                         await asyncio.shield(
                             mqtt.publish(d.AVAILABILITY, "offline", qos=1, retain=True)
                         )
-        except aiomqtt.MqttError as err:
+        except* aiomqtt.MqttError as group:
             delay = BACKOFF[min(failures, len(BACKOFF) - 1)]
             failures += 1
-            LOGGER.warning("MQTT: %s; connecting again in %d s", err, delay)
+            LOGGER.warning("MQTT: %s; connecting again in %d s", group.exceptions[0], delay)
             await asyncio.sleep(delay)
 
 

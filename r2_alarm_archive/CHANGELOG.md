@@ -2,6 +2,12 @@
 
 All notable changes to this app are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the app uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- After a restart of the MQTT broker the app connects again within seconds. Before, it noticed the lost connection only when the next value changed, and Home Assistant kept showing the last values, even if the app had ended meanwhile. The archive itself was not affected
+
 ## [1.5.7] - 2026-12-30
 
 ### Changed
