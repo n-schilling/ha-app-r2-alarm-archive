@@ -203,22 +203,51 @@ actions:
 mode: queued
 ```
 
-A notification when archiving stays broken:
+A notification when archiving stays broken. It goes once archiving works again; while the app is stopped (`unavailable`), it stays:
 
 ```yaml
 alias: Alarm archive – not working
+mode: restart
 triggers:
   - trigger: state
     entity_id: binary_sensor.r2_alarm_archive_archiving
     to: "off"
     for: "00:15:00"
+  - trigger: state
+    entity_id: binary_sensor.r2_alarm_archive_archiving
+    to: "on"
+  - trigger: homeassistant
+    event: start
+    id: start
 actions:
-  - action: notify.notify
-    data:
-      title: Alarm archive
-      message: >-
-        {{ state_attr('binary_sensor.r2_alarm_archive_archiving', 'problems') | join(', ') }}
-mode: single
+  - if:
+      - condition: trigger
+        id: start
+    then:
+      - delay: "00:15:00"
+  - choose:
+      - conditions:
+          - condition: state
+            entity_id: binary_sensor.r2_alarm_archive_archiving
+            state: "off"
+        sequence:
+          - action: notify.mobile_app_phone
+            data:
+              title: Alarm archive
+              message: >-
+                {{ state_attr('binary_sensor.r2_alarm_archive_archiving', 'problems') | join(', ') }}
+              data:
+                tag: alarm-archive
+      - conditions:
+          - condition: state
+            entity_id: binary_sensor.r2_alarm_archive_archiving
+            state: "on"
+        sequence:
+          - action: notify.mobile_app_phone
+            data:
+              message: clear_notification
+              data:
+                tag: alarm-archive
 ```
 
 ## Troubleshooting
